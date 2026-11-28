@@ -136,15 +136,17 @@ class TestResolveCallTimeout:
         assert _resolve_call_timeout() == _DEFAULT_CALL_TIMEOUT
 
 
-@pytest.mark.parametrize("status, hint", [
-    (401, "Re-run 'garmin-mcp-auth'"),
-    (429, "Wait a few minutes"),
-    (400, "Check the request arguments"),
-    (403, "Check the request arguments"),
-    (404, "Check the request arguments"),
-    (500, "server error"),
+# garminconnect 0.3.20 raises its own auth and rate-limit errors for 401 and
+# 429 (0.3.2 raised a plain ConnectionError for every HTTP failure).
+@pytest.mark.parametrize("status, hint, raised", [
+    (401, "Re-run 'garmin-mcp-auth'", GarminConnectAuthenticationError),
+    (429, "Wait a few minutes", GarminConnectTooManyRequestsError),
+    (400, "Check the request arguments", GarminConnectConnectionError),
+    (403, "Check the request arguments", GarminConnectConnectionError),
+    (404, "Check the request arguments", GarminConnectConnectionError),
+    (500, "server error", GarminConnectConnectionError),
 ])
-def test_proxy_classifies_real_library_http_error_shape(status, hint):
+def test_proxy_classifies_real_library_http_error_shape(status, hint, raised):
     """Run the real Garmin.connectapi wrapper with its HTTP client mocked."""
     from garminconnect import Garmin
 
@@ -154,7 +156,7 @@ def test_proxy_classifies_real_library_http_error_shape(status, hint):
         f"API Error {status} - rejected"
     )
     proxy = _GarminProxy(garmin, timeout=0)
-    with pytest.raises(GarminConnectConnectionError) as caught:
+    with pytest.raises(raised) as caught:
         proxy.connectapi("/test")
     assert hint in str(caught.value)
     assert "check your network" not in str(caught.value)
