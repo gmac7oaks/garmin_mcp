@@ -51,8 +51,11 @@ src/garmin_mcp/
 ├── data_management.py          # Data upload/download operations
 ├── devices.py                  # Device information
 ├── gear_management.py          # Gear tracking
+├── health_records.py           # Naps, Health Snapshots, ECG, lifetime totals
 ├── health_wellness.py          # Health metrics (steps, HR, sleep, etc.)
 ├── nutrition.py                # Nutrition and food logging
+├── performance.py              # 1RM, running economy, stamina, fastest splits, readiness/acclimation ranges
+├── planning.py                 # Calendar week, events, notes, moving items, training plans, workout edit/copy
 ├── token_utils.py              # OAuth token management utilities
 ├── training.py                 # Training and performance metrics
 ├── user_profile.py             # User account information

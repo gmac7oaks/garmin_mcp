@@ -88,8 +88,16 @@
       "description": "Add a new weight measurement with specific timestamps"
     },
     {
+      "name": "copy_workout",
+      "description": "Duplicate a saved workout under a new name."
+    },
+    {
       "name": "count_activities",
       "description": "Get total count of activities in the user's Garmin account"
+    },
+    {
+      "name": "create_calendar_note",
+      "description": "Add a note to a day on the Garmin calendar."
     },
     {
       "name": "create_custom_food",
@@ -124,6 +132,14 @@
       "description": "Permanently delete an activity from Garmin Connect."
     },
     {
+      "name": "delete_calendar_event",
+      "description": "Delete a race or goal event from the Garmin calendar."
+    },
+    {
+      "name": "delete_calendar_note",
+      "description": "Delete a note from the Garmin calendar."
+    },
+    {
       "name": "delete_course",
       "description": "Delete a course from Garmin Connect."
     },
@@ -134,6 +150,10 @@
     {
       "name": "delete_food_log",
       "description": "Delete a food log entry"
+    },
+    {
+      "name": "delete_training_plan",
+      "description": "Remove a training plan and its scheduled workouts from the calendar."
     },
     {
       "name": "delete_weigh_ins",
@@ -162,6 +182,14 @@
     {
       "name": "get_acclimation",
       "description": "Get heat and altitude acclimation status for a given date."
+    },
+    {
+      "name": "get_acclimation_range",
+      "description": "Get heat and altitude acclimation history between two dates."
+    },
+    {
+      "name": "get_active_training_plans",
+      "description": "Get the training plans active on a date."
     },
     {
       "name": "get_activities",
@@ -260,8 +288,16 @@
       "description": "Get body composition data for a single date or date range"
     },
     {
+      "name": "get_calendar_event",
+      "description": "Get the full details of one race or goal event on the calendar."
+    },
+    {
       "name": "get_calendar_events",
       "description": "Get races and events on the Garmin Connect calendar between two dates"
+    },
+    {
+      "name": "get_calendar_week",
+      "description": "Get everything on the Garmin calendar for the week containing a date."
     },
     {
       "name": "get_course_details",
@@ -316,12 +352,28 @@
       "description": "Get earned badges for user"
     },
     {
+      "name": "get_ecg",
+      "description": "Get one ECG recording: rhythm classification, heart rate and notes."
+    },
+    {
+      "name": "get_ecg_daily",
+      "description": "Get ECG recordings grouped by day between two dates."
+    },
+    {
+      "name": "get_ecg_recordings",
+      "description": "List ECG recordings taken with the Garmin ECG app."
+    },
+    {
       "name": "get_endurance_score",
       "description": "Get endurance score data between dates"
     },
     {
       "name": "get_energy_balance",
       "description": "Estimate a composition-derived TDEE from logged intake, Garmin's"
+    },
+    {
+      "name": "get_fastest_splits",
+      "description": "Get the fastest times per standard distance between two dates."
     },
     {
       "name": "get_fitnessage_data",
@@ -346,6 +398,18 @@
     {
       "name": "get_goals",
       "description": "Get Garmin Connect goals (active, future, or past)."
+    },
+    {
+      "name": "get_health_snapshot",
+      "description": "Get the summary of one Health Snapshot session."
+    },
+    {
+      "name": "get_health_snapshots",
+      "description": "Get Health Snapshot sessions recorded on a day."
+    },
+    {
+      "name": "get_health_snapshots_range",
+      "description": "Get Health Snapshot sessions recorded between two dates."
     },
     {
       "name": "get_heart_rate_zones",
@@ -388,6 +452,10 @@
       "description": "Get lifestyle logging data for a specific date"
     },
     {
+      "name": "get_lifetime_totals",
+      "description": "Get lifetime totals: distance, steps, calories, active days and more."
+    },
+    {
       "name": "get_menstrual_calendar_data",
       "description": "Get menstrual calendar data between specified dates"
     },
@@ -398,6 +466,10 @@
     {
       "name": "get_morning_training_readiness",
       "description": "Get morning training readiness score"
+    },
+    {
+      "name": "get_naps",
+      "description": "Get naps recorded on a day."
     },
     {
       "name": "get_non_completed_badge_challenges",
@@ -418,6 +490,18 @@
     {
       "name": "get_nutrition_summary_between_dates",
       "description": "Get per-day nutrition totals for every day in a date range."
+    },
+    {
+      "name": "get_one_rep_max",
+      "description": "Get current estimated one-rep-max (1RM) values from strength training."
+    },
+    {
+      "name": "get_one_rep_max_history",
+      "description": "Get the history of Garmin's one-rep-max estimate for one exercise."
+    },
+    {
+      "name": "get_pace_bands",
+      "description": "Get the PacePro pace bands saved in Garmin Connect."
     },
     {
       "name": "get_personal_record",
@@ -464,6 +548,14 @@
       "description": "Get resting heart rate data"
     },
     {
+      "name": "get_running_economy",
+      "description": "Get the latest Running Economy score."
+    },
+    {
+      "name": "get_running_economy_range",
+      "description": "Get Running Economy history between two dates."
+    },
+    {
       "name": "get_running_tolerance",
       "description": "Get Running Tolerance for a single day."
     },
@@ -492,6 +584,10 @@
       "description": "Get SpO2 (blood oxygen) data"
     },
     {
+      "name": "get_stamina_curve",
+      "description": "Get the latest stamina curve: how long each effort level can be held."
+    },
+    {
       "name": "get_stats",
       "description": "Get daily activity stats with curated essential metrics"
     },
@@ -506,6 +602,10 @@
     {
       "name": "get_steps_data",
       "description": "Get detailed steps data with 15-minute intervals"
+    },
+    {
+      "name": "get_strength_benchmarks",
+      "description": "Get Garmin's strength benchmark exercises."
     },
     {
       "name": "get_stress_data",
@@ -528,12 +628,24 @@
       "description": "Get Garmin's daily acute and chronic training load over a date range."
     },
     {
+      "name": "get_training_plan",
+      "description": "Get the details of one training plan, including Garmin Coach plans."
+    },
+    {
+      "name": "get_training_plan_tasks",
+      "description": "Get the workouts (tasks) that make up a training plan."
+    },
+    {
       "name": "get_training_plan_workouts",
       "description": "Compatibility alias for get_garmin_coach_workouts"
     },
     {
       "name": "get_training_readiness",
       "description": "Get training readiness data with curated metrics"
+    },
+    {
+      "name": "get_training_readiness_range",
+      "description": "Get training readiness for every day between two dates in one call."
     },
     {
       "name": "get_training_status",
@@ -592,6 +704,10 @@
       "description": "Quick-add a food entry with macro values to the nutrition log"
     },
     {
+      "name": "move_calendar_item",
+      "description": "Move a calendar item (workout, note, event...) to another day."
+    },
+    {
       "name": "push_workout_to_device",
       "description": "Send a workout from the workout library to a Garmin device"
     },
@@ -608,6 +724,10 @@
       "description": "Move a scheduled workout to another date on the Garmin Connect calendar"
     },
     {
+      "name": "schedule_training_plan",
+      "description": "Add a training plan from the catalogue to the calendar."
+    },
+    {
       "name": "schedule_week",
       "description": "Schedule a list of workouts for the week in a single call."
     },
@@ -622,6 +742,10 @@
     {
       "name": "search_foods",
       "description": "Search Garmin's general food catalog (FatSecret + Garmin custom foods)"
+    },
+    {
+      "name": "search_training_plans",
+      "description": "Browse Garmin's catalogue of training plans (running, cycling, strength...)."
     },
     {
       "name": "set_activity_description",
@@ -676,8 +800,20 @@
       "description": "Remove multiple scheduled workouts from the Garmin Connect calendar"
     },
     {
+      "name": "update_calendar_event",
+      "description": "Change fields on an existing race or goal event."
+    },
+    {
+      "name": "update_calendar_note",
+      "description": "Replace a calendar note's date, title and text."
+    },
+    {
       "name": "update_custom_food",
       "description": "Update an existing custom food in the user's Garmin nutrition library"
+    },
+    {
+      "name": "update_workout",
+      "description": "Edit a saved workout in place, keeping its ID and the days it's scheduled on."
     },
     {
       "name": "upload_course",
