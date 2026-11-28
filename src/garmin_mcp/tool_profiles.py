@@ -1,6 +1,6 @@
 """Built-in tool profiles for GARMIN_TOOL_PROFILE.
 
-The server registers 155 tools. A profile narrows that to one area so an LLM
+The server registers 191 tools. A profile narrows that to one area so an LLM
 client carries less context, without the user having to list tool names in
 GARMIN_ENABLED_TOOLS. Each profile is a set of registered tool names; a unit
 test checks every name here against the tools the modules actually register,
@@ -94,6 +94,15 @@ HEALTH_TOOLS = CORE_TOOLS | frozenset(
         "get_hrv_data",
         "get_hrv_trend",
         "get_respiration_trend",
+        # health_records
+        "get_ecg",
+        "get_ecg_daily",
+        "get_ecg_recordings",
+        "get_health_snapshot",
+        "get_health_snapshots",
+        "get_health_snapshots_range",
+        "get_lifetime_totals",
+        "get_naps",
     }
 )
 
@@ -168,6 +177,28 @@ WORKOUTS_TOOLS = CORE_TOOLS | frozenset(
         "schedule_week",
         # calendar_events
         "get_calendar_events",
+        # planning (calendar, training plans, editing and copying workouts),
+        # plus strength and pace targets
+        "copy_workout",
+        "update_workout",
+        "create_calendar_note",
+        "delete_calendar_event",
+        "delete_calendar_note",
+        "delete_training_plan",
+        "get_active_training_plans",
+        "get_calendar_event",
+        "get_calendar_week",
+        "get_training_plan",
+        "get_training_plan_tasks",
+        "move_calendar_item",
+        "schedule_training_plan",
+        "search_training_plans",
+        "update_calendar_event",
+        "update_calendar_note",
+        "get_one_rep_max",
+        "get_one_rep_max_history",
+        "get_strength_benchmarks",
+        "get_pace_bands",
     }
 )
 
@@ -211,6 +242,21 @@ TRAINING_TOOLS = CORE_TOOLS | frozenset(
         "get_primary_training_device",
         # power curve from activity_analysis
         "get_power_duration_curve",
+        # performance, plus the read side of planning
+        "get_acclimation_range",
+        "get_fastest_splits",
+        "get_one_rep_max",
+        "get_one_rep_max_history",
+        "get_pace_bands",
+        "get_running_economy",
+        "get_running_economy_range",
+        "get_stamina_curve",
+        "get_strength_benchmarks",
+        "get_training_readiness_range",
+        "get_active_training_plans",
+        "get_calendar_week",
+        "get_training_plan",
+        "get_training_plan_tasks",
     }
 )
 
