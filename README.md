@@ -35,7 +35,7 @@ This MCP server implements **110+ tools** covering ~90% of the [python-garmincon
 - ✅ Gear Management (5 tools)
 - ✅ Weight Tracking (5 tools)
 - ✅ Challenges & Badges (10 tools)
-- ✅ Nutrition (9 tools) - food logs, meals, custom foods, food logging, and multi-day intake summaries
+- ✅ Nutrition (16 tools) - food logs, meals, custom foods, food logging, daily calorie and macro goals, the weight goal, and multi-day intake summaries
 - ✅ Women's Health (3 tools)
 - ✅ User Profile (3 tools)
 - ✅ High-Level Workout Builders (4 tools) - create and schedule workouts without writing JSON
@@ -118,7 +118,7 @@ If you need any of these endpoints, please [open an issue](https://github.com/Ta
 
 ## Tool Filtering
 
-This server registers 191 tools by default, which is a lot of context for an
+This server registers 192 tools by default, which is a lot of context for an
 LLM to carry in every session. You can expose only the tools you need with
 three optional environment variables:
 
@@ -142,7 +142,7 @@ stops the server at startup with the list of known profiles.
 | `activities` | 41 | Activity list, detail, splits and edits; FIT analysis and power curve; gear; courses |
 | `workouts` | 46 | Workout library, upload, edit in place, copy, schedule and delete; the high-level builders; the calendar, calendar notes and events; training plans; one-rep max and pace bands |
 | `training` | 52 | Training status, load, effect, VO2max, FTP, lactate threshold, endurance and hill scores, readiness, recovery time, personal records, race predictions, goals, badges, running economy, stamina curve, fastest splits, one-rep max, readiness and acclimation history, active training plans |
-| `nutrition` | 23 | Food log, custom foods, daily nutrition settings, hydration, energy balance |
+| `nutrition` | 24 | Food log, custom foods, daily nutrition settings, weight goal, hydration, energy balance |
 
 Every profile also includes the identity and unit tools (`get_full_name`, `get_heart_rate_zones`, `get_unit_system`, `get_user_profile`, `get_userprofile_settings`), so the
 client can label the numbers it gets back.
