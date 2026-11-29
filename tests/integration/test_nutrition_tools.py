@@ -1960,6 +1960,485 @@ async def test_set_nutrition_daily_settings_api_error(app_with_nutrition, mock_g
     assert "403" in result[0][0].text
 
 
+# set_weight_goal tests
+
+# The weight-goal fields of a real GET /nutrition-service/settings/{date}
+# response: an 82 kg -> 90 kg gain at 250 g a week set on 2026-11-14, which
+# Garmin stores with a target date 32 weeks later.
+_GOAL_SETTINGS = {
+    **_CURRENT_SETTINGS,
+    "weightChangeType": "GAIN",
+    "targetDate": "2027-06-26",
+    "weightChangeRate": 250,
+    "startingWeight": 82000,
+    "targetWeightGoal": 90000,
+    "activeDailyCalories": 638,
+    "calorieGoal": 2500,
+    "macroGoals": {"carbs": 300.0, "fat": 70.0, "protein": 170.0},
+    "effectiveDate": "2026-11-14",
+}
+
+
+def _goal_settings(**overrides):
+    data = deepcopy(_GOAL_SETTINGS)
+    data.update(overrides)
+    return data
+
+
+def _garmin_stores_what_it_is_sent(mock_garmin_client, current):
+    """Make the mock keep the PUT body, so the read-back returns what was written."""
+    written = {}
+    mock_garmin_client.connectapi.side_effect = lambda *a, **k: deepcopy(written.get("json", current))
+    mock_garmin_client.client.put.side_effect = lambda *args, **kwargs: written.update(json=kwargs["json"])
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_changes_rate_and_moves_target_date(app_with_nutrition, mock_garmin_client):
+    """A new weekly rate is written in grams and the target date follows from it."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["goal_type"] == "GAIN"
+    assert data["weekly_rate_kg"] == 0.5
+    assert data["target_weight_kg"] == 90.0
+    assert data["starting_weight_kg"] == 82.0
+    # 8 kg at 0.5 kg a week is 16 weeks from the plan's start on 2026-11-14.
+    assert data["target_date"] == "2027-03-06"
+    assert data["previous"] == {
+        "goal_type": "GAIN",
+        "starting_weight_kg": 82.0,
+        "target_weight_kg": 90.0,
+        "weekly_rate_kg": 0.25,
+        "target_date": "2027-06-26",
+    }
+    assert data["calorie_goal"] == 2500
+    assert data["protein_grams"] == 170.0
+    assert "warning" not in data
+    put_call = mock_garmin_client.client.put.call_args
+    assert put_call.args[1] == "/nutrition-service/settings/2026-11-29"
+    sent = put_call.kwargs["json"]
+    assert sent["weightChangeRate"] == 500
+    assert sent["targetDate"] == "2027-03-06"
+    # Everything that was not asked for goes back as it was read.
+    assert sent["weightChangeType"] == "GAIN"
+    assert sent["startingWeight"] == 82000
+    assert sent["targetWeightGoal"] == 90000
+    assert sent["calorieGoal"] == 2500
+    assert sent["macroGoals"] == {"carbs": 300.0, "fat": 70.0, "protein": 170.0}
+    assert sent["activeDailyCalories"] == 638
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_changes_target_weight(app_with_nutrition, mock_garmin_client):
+    """A new target weight is written in grams, with the date to match."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "target_weight_kg": 88}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["target_weight_kg"] == 88.0
+    # 6 kg at 0.25 kg a week is 24 weeks from 2026-11-14.
+    assert data["target_date"] == "2027-05-01"
+    sent = mock_garmin_client.client.put.call_args.kwargs["json"]
+    assert sent["targetWeightGoal"] == 88000
+    assert sent["weightChangeRate"] == 250
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_new_starting_weight_restarts_from_date(app_with_nutrition, mock_garmin_client):
+    """Passing a starting weight counts the plan from the day being written."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "starting_weight_kg": 85}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["starting_weight_kg"] == 85.0
+    # 5 kg at 0.25 kg a week is 20 weeks from 2026-11-29.
+    assert data["target_date"] == "2027-04-18"
+    assert mock_garmin_client.client.put.call_args.kwargs["json"]["startingWeight"] == 85000
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_explicit_target_date_is_kept(app_with_nutrition, mock_garmin_client):
+    """A target date the caller gives is sent as given, not worked out from the rate."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal",
+        {"date": "2026-11-29", "weekly_rate_kg": 0.5, "target_date": "2027-04-30"},
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["target_date"] == "2027-04-30"
+    assert mock_garmin_client.client.put.call_args.kwargs["json"]["targetDate"] == "2027-04-30"
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_target_date_only(app_with_nutrition, mock_garmin_client):
+    """The target date can be moved on its own."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "target_date": "2027-08-01"}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["target_date"] == "2027-08-01"
+    sent = mock_garmin_client.client.put.call_args.kwargs["json"]
+    assert sent["targetDate"] == "2027-08-01"
+    assert sent["weightChangeRate"] == 250
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_switches_to_loss(app_with_nutrition, mock_garmin_client):
+    """goal_type is case-insensitive and is written with a target on the right side."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal",
+        {"date": "2026-11-29", "goal_type": "loss", "starting_weight_kg": 85, "target_weight_kg": 80},
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["goal_type"] == "LOSS"
+    sent = mock_garmin_client.client.put.call_args.kwargs["json"]
+    assert sent["weightChangeType"] == "LOSS"
+    assert sent["startingWeight"] == 85000
+    assert sent["targetWeightGoal"] == 80000
+    # 5 kg at 0.25 kg a week, counted from the day being written.
+    assert sent["targetDate"] == "2027-04-18"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments, expected", [
+    ({"target_weight_kg": 80}, "needs a target weight above the starting weight"),
+    ({"goal_type": "LOSS"}, "needs a target weight below the starting weight"),
+    ({"starting_weight_kg": 91}, "needs a target weight above the starting weight"),
+])
+async def test_set_weight_goal_rejects_target_on_wrong_side(
+    app_with_nutrition, mock_garmin_client, arguments, expected
+):
+    """A gain goal below the start (or a loss goal above it) is refused before any write."""
+    mock_garmin_client.connectapi.return_value = _goal_settings()
+
+    result = await app_with_nutrition.call_tool("set_weight_goal", {"date": "2026-11-29", **arguments})
+
+    assert expected in result[0][0].text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_refuses_plan_that_already_ended(app_with_nutrition, mock_garmin_client):
+    """A target date worked out to be on or before the day is not sent to Garmin."""
+    mock_garmin_client.connectapi.return_value = _goal_settings()
+
+    # 0.5 kg at 0.5 kg a week from 2026-11-14 ends on 2026-11-21.
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal",
+        {"date": "2026-11-29", "target_weight_kg": 82.5, "weekly_rate_kg": 0.5},
+    )
+
+    text = result[0][0].text
+    assert "2026-11-21" in text
+    assert "starting_weight_kg" in text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_without_stored_weights_keeps_target_date(app_with_nutrition, mock_garmin_client):
+    """With no stored starting weight there is nothing to work a date out from."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-10-31", "target_weight_kg": 70}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["goal_type"] == "LOSS"
+    assert data["target_weight_kg"] == 70.0
+    assert data["starting_weight_kg"] is None
+    assert data["target_date"] == "2027-03-18"
+    sent = mock_garmin_client.client.put.call_args.kwargs["json"]
+    assert sent["targetWeightGoal"] == 70000
+    assert sent["targetDate"] == "2027-03-18"
+    assert "startingWeight" not in sent
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_reports_when_garmin_keeps_old_goal(app_with_nutrition, mock_garmin_client):
+    """If the read-back still shows the old goal, say so instead of claiming success."""
+    mock_garmin_client.connectapi.side_effect = [_goal_settings(), _goal_settings()]
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal",
+        {"date": "2026-11-29", "target_weight_kg": 88, "weekly_rate_kg": 0.5},
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "not_applied"
+    assert "target weight 90 kg (asked 88 kg)" in data["warning"]
+    assert "weekly rate 0.25 kg (asked 0.5 kg)" in data["warning"]
+    assert data["target_weight_kg"] == 90.0
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_reports_when_garmin_keeps_old_type_and_date(app_with_nutrition, mock_garmin_client):
+    """A goal type or an explicit target date that did not stick is a mismatch too."""
+    mock_garmin_client.connectapi.side_effect = [_goal_settings(), _goal_settings()]
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal",
+        {
+            "date": "2026-11-29", "goal_type": "LOSS", "starting_weight_kg": 85,
+            "target_weight_kg": 80, "target_date": "2027-05-01",
+        },
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "not_applied"
+    assert "goal type GAIN (asked LOSS)" in data["warning"]
+    assert "starting weight 82 kg (asked 85 kg)" in data["warning"]
+    assert "target date 2027-06-26 (asked 2027-05-01)" in data["warning"]
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_notes_when_garmin_picks_its_own_date(app_with_nutrition, mock_garmin_client):
+    """Garmin choosing a different date from the worked-out one is a note, not a failure."""
+    stored = _goal_settings(weightChangeRate=500, targetDate="2027-03-07")
+    mock_garmin_client.connectapi.side_effect = [_goal_settings(), stored]
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["target_date"] == "2027-03-07"
+    assert "2027-03-07 rather than the 2027-03-06" in data["warning"]
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_warns_when_garmin_recalculates_calories(app_with_nutrition, mock_garmin_client):
+    """Calorie and macro goals that moved with the weight goal are pointed out."""
+    stored = _goal_settings(
+        weightChangeRate=500, targetDate="2027-03-06", calorieGoal=2750,
+        macroGoals={"carbs": 330.0, "fat": 70.0, "protein": 170.0},
+    )
+    mock_garmin_client.connectapi.side_effect = [_goal_settings(), stored]
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["calorie_goal"] == 2750
+    assert "calorie_goal 2500 -> 2750" in data["warning"]
+    assert "carbs_grams 300.0 -> 330.0" in data["warning"]
+    assert "fat_grams" not in data["warning"]
+    assert "set_nutrition_daily_settings" in data["warning"]
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_leaves_out_goalless_micronutrients(app_with_nutrition, mock_garmin_client):
+    """Micronutrients without a goal are dropped from the write, as Garmin's PUT requires."""
+    _garmin_stores_what_it_is_sent(mock_garmin_client, _goal_settings())
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert "warning" not in data
+    sent_micros = mock_garmin_client.client.put.call_args.kwargs["json"]["micronutrientsSettings"]
+    assert [m["key"] for m in sent_micros["micronutrients"]] == ["fiber", "addedSugars", "saturatedFat"]
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_enabled_micronutrient_without_goal(app_with_nutrition, mock_garmin_client):
+    """A switched-on micronutrient with no goal blocks the write with a clear message."""
+    mock_garmin_client.connectapi.return_value = _goal_settings(
+        micronutrientsSettings=_micronutrients(iron={"enabled": True})
+    )
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    assert "Iron" in result[0][0].text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_expired_stored_target_date(app_with_nutrition, mock_garmin_client):
+    """A stored target date that has passed still blocks a write that does not replace it."""
+    mock_garmin_client.connectapi.return_value = _goal_settings(
+        targetDate="2026-11-01", startingWeight=None
+    )
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "target_weight_kg": 91}
+    )
+
+    assert "targetDate" in result[0][0].text
+    assert "target_date=YYYY-MM-DD" in result[0][0].text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_maintenance_goal_needs_a_type(app_with_nutrition, mock_garmin_client):
+    """A stored goal that is neither gain nor loss cannot be given a target without a type."""
+    mock_garmin_client.connectapi.return_value = _goal_settings(weightChangeType="MAINTAIN")
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "target_weight_kg": 88}
+    )
+
+    assert "Pass goal_type GAIN or LOSS" in result[0][0].text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_does_not_mutate_read(app_with_nutrition, mock_garmin_client):
+    """The object returned by the GET is copied, not edited in place."""
+    original = _goal_settings()
+    mock_garmin_client.connectapi.side_effect = [original, _goal_settings(weightChangeRate=500)]
+
+    await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    assert original == _GOAL_SETTINGS
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_falls_back_to_put_response(app_with_nutrition, mock_garmin_client):
+    """When the read-back fails, the PUT response body is used to confirm."""
+    stored = _goal_settings(weightChangeRate=500, targetDate="2027-03-06")
+    mock_garmin_client.connectapi.side_effect = [_goal_settings(), Exception("timeout")]
+    mock_garmin_client.client.put.return_value = stored
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "updated"
+    assert data["weekly_rate_kg"] == 0.5
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_unconfirmed_when_nothing_can_be_read_back(app_with_nutrition, mock_garmin_client):
+    """No read-back and no PUT body means the result cannot be confirmed."""
+    mock_garmin_client.connectapi.side_effect = [_goal_settings(), Exception("timeout")]
+    mock_garmin_client.client.put.return_value = None
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.5}
+    )
+
+    assert "could not read back" in result[0][0].text
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_no_fields_provided(app_with_nutrition, mock_garmin_client):
+    """Calling with only a date does nothing."""
+    result = await app_with_nutrition.call_tool("set_weight_goal", {"date": "2026-11-29"})
+
+    assert "No fields to update" in result[0][0].text
+    mock_garmin_client.connectapi.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("arguments, expected", [
+    ({"date": "29/11/2026", "target_weight_kg": 88}, "Invalid date"),
+    ({"date": "2026-11-29", "goal_type": "MAINTAIN"}, "Invalid goal_type"),
+    ({"date": "2026-11-29", "target_weight_kg": 0}, "Invalid target_weight_kg"),
+    ({"date": "2026-11-29", "target_weight_kg": 88000}, "Invalid target_weight_kg"),
+    ({"date": "2026-11-29", "starting_weight_kg": -85}, "Invalid starting_weight_kg"),
+    ({"date": "2026-11-29", "weekly_rate_kg": 0}, "Invalid weekly_rate_kg"),
+    ({"date": "2026-11-29", "weekly_rate_kg": 250}, "Invalid weekly_rate_kg"),
+])
+async def test_set_weight_goal_rejects_bad_arguments(
+    app_with_nutrition, mock_garmin_client, arguments, expected
+):
+    """Bad arguments are refused before Garmin is contacted."""
+    result = await app_with_nutrition.call_tool("set_weight_goal", arguments)
+
+    assert expected in result[0][0].text
+    mock_garmin_client.connectapi.assert_not_called()
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("target_date, expected", [
+    ("2026-11-29", "must be after date"),
+    ("next June", "Invalid target_date"),
+])
+async def test_set_weight_goal_rejects_bad_target_date(
+    app_with_nutrition, mock_garmin_client, target_date, expected
+):
+    """A target date that is malformed or not after the day is refused before any write."""
+    mock_garmin_client.connectapi.return_value = _goal_settings()
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "target_date": target_date}
+    )
+
+    assert expected in result[0][0].text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_no_current_data(app_with_nutrition, mock_garmin_client):
+    """Without settings to start from there is nothing to write back."""
+    mock_garmin_client.connectapi.return_value = None
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "target_weight_kg": 88}
+    )
+
+    assert "Could not read current nutrition settings" in result[0][0].text
+    mock_garmin_client.client.put.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_set_weight_goal_api_error(app_with_nutrition, mock_garmin_client):
+    """A rejection from Garmin comes back as a structured error with Garmin's message."""
+    mock_garmin_client.connectapi.return_value = _goal_settings()
+    mock_garmin_client.client.put.side_effect = GarminConnectConnectionError(
+        "API Error 400 - Invalid weightChangeRate"
+    )
+
+    result = await app_with_nutrition.call_tool(
+        "set_weight_goal", {"date": "2026-11-29", "weekly_rate_kg": 0.4}
+    )
+
+    data = json.loads(result[0][0].text)
+    assert data["status"] == "error"
+    assert data["tool"] == "set_weight_goal"
+    assert data["upstream_status"] == 400
+    assert data["upstream_body"] == "Invalid weightChangeRate"
+    assert data["write_committed"] is False
+    assert "Error updating weight goal" in data["message"]
+
+
 # search_foods tests
 
 _SEARCH_RESPONSE = {
@@ -2390,6 +2869,7 @@ async def test_food_delete_preview_error_never_deletes(app_with_nutrition, mock_
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool, arguments", [
     ("set_nutrition_daily_settings", {"date": "2024-01-15", "calorie_goal": 1800}),
+    ("set_weight_goal", {"date": "2024-01-15", "target_weight_kg": 70}),
     ("create_custom_food", {"food_name": "Oats", "calories": 100}),
     ("update_custom_food", {"food_id": "food001", "serving_id": "srv001", "food_name": "Greek Yogurt", "calories": 100}),
     ("delete_custom_food", {"food_id": "food001", "confirm": True}),
@@ -2407,7 +2887,9 @@ async def test_nutrition_library_writes_report_commit_status(
         "parse": requests.exceptions.JSONDecodeError("invalid JSON", "bad", 0),
     }
     mock_garmin_client.connectapi.return_value = (
-        deepcopy(_CURRENT_SETTINGS) if tool == "set_nutrition_daily_settings" else MOCK_CUSTOM_FOODS
+        deepcopy(_CURRENT_SETTINGS)
+        if tool in ("set_nutrition_daily_settings", "set_weight_goal")
+        else MOCK_CUSTOM_FOODS
     )
     write = mock_garmin_client.client.delete if tool == "delete_custom_food" else mock_garmin_client.client.put
     write.side_effect = errors[error_kind]

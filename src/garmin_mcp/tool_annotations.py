@@ -76,6 +76,7 @@ DESTRUCTIVE_TOOLS = frozenset(
         "set_heart_rate_zones",
         "set_nutrition_daily_settings",
         "set_perceived_effort",
+        "set_weight_goal",
         "unschedule_workout",
         "unschedule_workouts",
         "update_calendar_event",

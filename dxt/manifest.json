@@ -792,6 +792,10 @@
       "description": "Set the perceived effort (RPE) for an activity."
     },
     {
+      "name": "set_weight_goal",
+      "description": "Change the weight goal behind the nutrition plan (target weight, weekly rate, gain or loss)."
+    },
+    {
       "name": "unschedule_workout",
       "description": "Remove a scheduled workout from the Garmin Connect calendar"
     },

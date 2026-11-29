@@ -3,6 +3,7 @@ Nutrition/food logging functions for Garmin Connect MCP Server
 """
 import datetime
 import json
+import math
 import re
 from copy import deepcopy
 from typing import Optional
@@ -304,6 +305,128 @@ def _tracked_micronutrients(settings) -> tuple:
     return tracking, enabled
 
 
+def _strip_goalless_micronutrients(settings) -> Optional[str]:
+    """Make a settings object's micronutrients acceptable to Garmin's PUT.
+
+    Garmin's GET leaves goalValue out for micronutrients that have no goal
+    (ones that aren't switched on), but its PUT rejects any micronutrient
+    without a goalValue. Those entries are removed from ``settings`` in place.
+
+    Returns an error message, and changes nothing, if a micronutrient that is
+    switched on has no goal: that one cannot be left out without turning its
+    tracking off.
+    """
+    items = _micronutrient_items(settings)
+    no_goal = [i for i in items if isinstance(i, dict) and i.get("goalValue") is None]
+    enabled_no_goal = [str(i.get("name") or i.get("key")) for i in no_goal if i.get("enabled")]
+    if enabled_no_goal:
+        return (
+            "Could not update: Garmin has micronutrient tracking on for "
+            f"{', '.join(enabled_no_goal)} without a goal, and rejects settings "
+            "like that. Set a goal for it in the Garmin Connect app, then try again."
+        )
+    if no_goal:
+        settings["micronutrientsSettings"]["micronutrients"] = [
+            i for i in items if not any(i is n for n in no_goal)
+        ]
+    return None
+
+
+def _micronutrient_change_warning(before: tuple, stored) -> Optional[str]:
+    """A warning if the tracked micronutrients differ from ``before`` after a write."""
+    after = _tracked_micronutrients(stored)
+    if after == before:
+        return None
+    tracking, enabled = after
+    was_tracking, was_enabled = before
+    return (
+        "Micronutrient settings changed after the update: tracking "
+        f"{was_tracking} -> {tracking}, goals {was_enabled} -> {enabled}. "
+        "Check them in the Garmin Connect app."
+    )
+
+
+# The weight goal lives in the same settings object as the calorie and macro
+# goals. Weights and the weekly rate are stored in grams.
+_WEIGHT_GOAL_TYPES = ("GAIN", "LOSS")
+_MIN_WEIGHT_KG = 20
+_MAX_WEIGHT_KG = 400
+_MAX_WEEKLY_RATE_KG = 2
+
+
+def _kg_to_grams(kg: float) -> int:
+    return int(round(kg * 1000))
+
+
+def _grams_to_kg(grams) -> Optional[float]:
+    try:
+        return round(float(grams) / 1000, 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _kg_text(kg) -> str:
+    """A weight in kg for a message: "90", "82.5", or "unknown"."""
+    return _num_to_str(kg) if isinstance(kg, (int, float)) and not isinstance(kg, bool) else "unknown"
+
+
+def _positive_number(value) -> Optional[float]:
+    """``value`` as a float if it is a number above zero, otherwise None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if value > 0 else None
+
+
+def _weight_goal_days(starting_grams, target_grams, rate_grams_per_week) -> Optional[int]:
+    """Days a weight goal takes at a weekly rate, or None if it cannot be worked out."""
+    start = _positive_number(starting_grams)
+    target = _positive_number(target_grams)
+    rate = _positive_number(rate_grams_per_week)
+    if start is None or target is None or rate is None:
+        return None
+    return math.ceil(abs(target - start) / rate * 7)
+
+
+def project_weight_goal_target_date(
+    stored, date, starting_grams, target_grams, rate_grams_per_week, restart=False
+) -> Optional[str]:
+    """The date a changed weight goal should finish on, or None if unknown.
+
+    Garmin stores the weight goal's ``targetDate`` alongside the starting
+    weight, target weight and weekly rate, and the date follows from the other
+    three: start day + (distance to the target / weekly rate). A goal of 82 kg
+    to 90 kg at 250 g a week set on 2026-11-14 is stored with a target date of
+    2027-06-26, 32 weeks later. Changing the target or the rate without moving
+    the date would leave the plan contradicting itself.
+
+    The plan's start day is not stored, so it is worked back from the stored
+    values (stored target date minus the stored plan's length). ``restart``
+    counts from ``date`` instead, for a plan that begins again from a new
+    starting weight; so does a stored plan whose start day cannot be worked
+    out.
+    """
+    new_days = _weight_goal_days(starting_grams, target_grams, rate_grams_per_week)
+    if new_days is None:
+        return None
+    day = datetime.date.fromisoformat(date)
+    anchor = day
+    if not restart and isinstance(stored, dict):
+        stored_days = _weight_goal_days(
+            stored.get("startingWeight"),
+            stored.get("targetWeightGoal"),
+            stored.get("weightChangeRate"),
+        )
+        try:
+            stored_target = datetime.date.fromisoformat(str(stored.get("targetDate")))
+        except ValueError:
+            stored_target = None
+        if stored_days is not None and stored_target is not None:
+            # A stored plan that works back to a start after ``date`` does not
+            # add up, so it is no guide to when this one began.
+            anchor = min(day, stored_target - datetime.timedelta(days=stored_days))
+    return (anchor + datetime.timedelta(days=new_days)).isoformat()
+
+
 def register_tools(app):
     """Register all nutrition tools with the MCP server app"""
 
@@ -453,15 +576,16 @@ def register_tools(app):
         their existing values. If Garmin stored something different from what
         was asked, the result includes a "warning" saying so.
 
-        This does not change the weight goal itself (lose / maintain / gain,
-        rate, target weight); that stays as set in the Garmin Connect app and is
-        reported back as weight_goal_type.
+        This does not change the weight goal itself (gain / loss, rate, target
+        weight); use set_weight_goal for that. Its type is reported back as
+        weight_goal_type.
 
         Macros are grams. Keep calorie_goal close to 4*carbs + 4*protein + 9*fat.
 
         Args:
             date: Date in YYYY-MM-DD format (settings are typically set once and
-                  inherited across days, but Garmin accepts per-day overrides)
+                  inherited across days, but Garmin accepts per-day overrides).
+                  Garmin rejects a date in the future.
             calorie_goal: Daily calorie target in kcal
             carbs_grams: Daily carbohydrate target in grams
             fat_grams: Daily fat target in grams
@@ -492,23 +616,10 @@ def register_tools(app):
             if new_target:
                 current["targetDate"] = new_target
 
-            # Garmin's GET leaves goalValue out for micronutrients that have no
-            # goal (ones that aren't switched on), but its PUT rejects any
-            # micronutrient without a goalValue. Leave those out of the write.
             micros_before = _tracked_micronutrients(current)
-            items = _micronutrient_items(current)
-            no_goal = [i for i in items if isinstance(i, dict) and i.get("goalValue") is None]
-            enabled_no_goal = [str(i.get("name") or i.get("key")) for i in no_goal if i.get("enabled")]
-            if enabled_no_goal:
-                return (
-                    "Could not update: Garmin has micronutrient tracking on for "
-                    f"{', '.join(enabled_no_goal)} without a goal, and rejects settings "
-                    "like that. Set a goal for it in the Garmin Connect app, then try again."
-                )
-            if no_goal:
-                current["micronutrientsSettings"]["micronutrients"] = [
-                    i for i in items if not any(i is n for n in no_goal)
-                ]
+            micro_error = _strip_goalless_micronutrients(current)
+            if micro_error:
+                return micro_error
 
             if calorie_goal is not None:
                 current["calorieGoal"] = calorie_goal
@@ -569,14 +680,262 @@ def register_tools(app):
                     + "; ".join(mismatches)
                     + ". It may be recalculating them from the weight goal set in the Garmin Connect app."
                 )
-            if read_back and _tracked_micronutrients(stored) != micros_before:
-                tracking, enabled = _tracked_micronutrients(stored)
-                was_tracking, was_enabled = micros_before
-                warnings.append(
-                    "Micronutrient settings changed after the update: tracking "
-                    f"{was_tracking} -> {tracking}, goals {was_enabled} -> {enabled}. "
-                    "Check them in the Garmin Connect app."
+            micro_warning = _micronutrient_change_warning(micros_before, stored) if read_back else None
+            if micro_warning:
+                warnings.append(micro_warning)
+            if warnings:
+                out["warning"] = " ".join(warnings)
+            return json.dumps(out, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def set_weight_goal(
+        date: str,
+        target_weight_kg: Optional[float] = None,
+        weekly_rate_kg: Optional[float] = None,
+        goal_type: Optional[str] = None,
+        starting_weight_kg: Optional[float] = None,
+        target_date: Optional[str] = None,
+    ) -> str:
+        """Change the weight goal behind the nutrition plan (target weight, weekly rate, gain or loss).
+
+        The weight goal is stored in the same settings object as the calorie
+        and macro goals. This reads the settings for the date, changes only the
+        weight-goal fields you supply, writes the whole object back, then reads
+        it again to confirm what Garmin stored. If Garmin stored something
+        different from what was asked, status is "not_applied" and "warning"
+        says what differs. The result also gives the goal as it was before
+        ("previous") and the calorie and macro goals after the change, with a
+        warning if Garmin recalculated them.
+
+        Unless you pass target_date, the goal's target date is moved to match:
+        the plan's start day plus (distance from starting weight to target
+        weight / weekly rate). Passing starting_weight_kg restarts the plan
+        from `date`.
+
+        Weights are kilograms. Garmin Connect offers a fixed set of weekly
+        rates and may reject one it does not offer.
+
+        Args:
+            date: Day the change takes effect, YYYY-MM-DD. Use today's date:
+                  Garmin rejects a date in the future.
+            target_weight_kg: Weight to reach, in kg
+            weekly_rate_kg: Weight change per week, in kg (e.g. 0.25)
+            goal_type: "GAIN" or "LOSS". Only needed to switch direction; the
+                  target must be above the starting weight for GAIN and below
+                  it for LOSS. A maintenance goal is set in the Garmin Connect app.
+            starting_weight_kg: Weight the plan starts from, in kg. Pass the
+                  current weight to restart the plan from `date`.
+            target_date: Date to reach the target by (YYYY-MM-DD, after `date`).
+                  Leave out to have it worked out from the rate.
+        """
+        if all(
+            v is None
+            for v in (target_weight_kg, weekly_rate_kg, goal_type, starting_weight_kg, target_date)
+        ):
+            return (
+                "No fields to update — supply at least one of target_weight_kg, "
+                "weekly_rate_kg, goal_type, starting_weight_kg, target_date."
+            )
+        try:
+            datetime.date.fromisoformat(date)
+        except (ValueError, TypeError):
+            return f"Invalid date {date!r} — use YYYY-MM-DD."
+        if goal_type is not None:
+            goal_type = str(goal_type).strip().upper()
+            if goal_type not in _WEIGHT_GOAL_TYPES:
+                return (
+                    f"Invalid goal_type {goal_type!r} — use GAIN or LOSS. "
+                    "A maintenance goal is set in the Garmin Connect app."
                 )
+        for name, kg in (("target_weight_kg", target_weight_kg), ("starting_weight_kg", starting_weight_kg)):
+            if kg is not None and not (
+                _positive_number(kg) and _MIN_WEIGHT_KG <= kg <= _MAX_WEIGHT_KG
+            ):
+                return f"Invalid {name} {kg!r} — use a weight in kg between {_MIN_WEIGHT_KG} and {_MAX_WEIGHT_KG}."
+        if weekly_rate_kg is not None and not (
+            _positive_number(weekly_rate_kg) and weekly_rate_kg <= _MAX_WEEKLY_RATE_KG
+        ):
+            return (
+                f"Invalid weekly_rate_kg {weekly_rate_kg!r} — use kg per week, above 0 "
+                f"and no more than {_MAX_WEEKLY_RATE_KG}."
+            )
+
+        tracker = WriteTracker("set_weight_goal", "Error updating weight goal")
+        try:
+            url = f"/nutrition-service/settings/{date}"
+            current = garmin_client.connectapi(url)
+            if not current or not isinstance(current, dict):
+                return f"Could not read current nutrition settings for {date} — cannot apply update."
+            before = deepcopy(current)
+            current = deepcopy(current)
+
+            new_type = goal_type or current.get("weightChangeType")
+            if new_type not in _WEIGHT_GOAL_TYPES:
+                return (
+                    f"The stored weight goal type is {new_type!r}, which has no target to "
+                    "move towards. Pass goal_type GAIN or LOSS to set one."
+                )
+            new_start = (
+                _kg_to_grams(starting_weight_kg)
+                if starting_weight_kg is not None
+                else current.get("startingWeight")
+            )
+            new_target = (
+                _kg_to_grams(target_weight_kg)
+                if target_weight_kg is not None
+                else current.get("targetWeightGoal")
+            )
+            new_rate = (
+                _kg_to_grams(weekly_rate_kg)
+                if weekly_rate_kg is not None
+                else current.get("weightChangeRate")
+            )
+
+            start_n, target_n = _positive_number(new_start), _positive_number(new_target)
+            if start_n is not None and target_n is not None:
+                if (new_type == "GAIN" and target_n <= start_n) or (
+                    new_type == "LOSS" and target_n >= start_n
+                ):
+                    return (
+                        f"A {new_type} goal needs a target weight "
+                        f"{'above' if new_type == 'GAIN' else 'below'} the starting weight, "
+                        f"but the target is {_kg_text(_grams_to_kg(target_n))} kg and the starting "
+                        f"weight is {_kg_text(_grams_to_kg(start_n))} kg. Change target_weight_kg or "
+                        "starting_weight_kg, or pass the other goal_type."
+                    )
+
+            # Keep the target date in step with a changed target, rate or start.
+            date_projected = False
+            plan_changed = any(
+                v is not None for v in (target_weight_kg, weekly_rate_kg, starting_weight_kg)
+            )
+            if target_date is None and plan_changed:
+                target_date = project_weight_goal_target_date(
+                    before, date, new_start, new_target, new_rate,
+                    restart=starting_weight_kg is not None,
+                )
+                if target_date is not None:
+                    if target_date <= date:
+                        return (
+                            f"From {_kg_text(_grams_to_kg(new_start))} kg at "
+                            f"{_kg_text(_grams_to_kg(new_rate))} kg a week, the plan would have reached "
+                            f"{_kg_text(_grams_to_kg(new_target))} kg on {target_date}, "
+                            f"which is not after {date}, and Garmin needs the target date to be later. "
+                            "Pass starting_weight_kg (the current weight) to restart the plan from "
+                            f"{date}, or pass target_date."
+                        )
+                    date_projected = True
+            new_target_date, target_error = resolve_weight_goal_target_date(
+                current.get("targetDate"), date, target_date
+            )
+            if target_error:
+                return target_error
+
+            micros_before = _tracked_micronutrients(current)
+            micro_error = _strip_goalless_micronutrients(current)
+            if micro_error:
+                return micro_error
+
+            current["weightChangeType"] = new_type
+            if starting_weight_kg is not None:
+                current["startingWeight"] = new_start
+            if target_weight_kg is not None:
+                current["targetWeightGoal"] = new_target
+            if weekly_rate_kg is not None:
+                current["weightChangeRate"] = new_rate
+            if new_target_date:
+                current["targetDate"] = new_target_date
+
+            tracker.sending()
+            resp = garmin_client.client.put("connectapi", url, json=current, api=True)
+            tracker.committed()
+
+            # Read back what Garmin actually stored rather than trusting the PUT.
+            try:
+                stored = garmin_client.connectapi(url)
+            except Exception:
+                stored = None
+            read_back = isinstance(stored, dict) and bool(stored)
+            if not read_back:
+                stored = resp if isinstance(resp, dict) and resp else None
+            if stored is None:
+                return "Weight goal update submitted, but could not read back the stored settings to confirm it."
+
+            def _differs(got, wanted) -> bool:
+                try:
+                    return got is None or abs(float(got) - float(wanted)) > 0.5
+                except (TypeError, ValueError):
+                    return True
+
+            mismatches = []
+            if goal_type is not None and stored.get("weightChangeType") != goal_type:
+                mismatches.append(f"goal type {stored.get('weightChangeType')} (asked {goal_type})")
+            for label, key, asked, wanted in (
+                ("target weight", "targetWeightGoal", target_weight_kg, new_target),
+                ("weekly rate", "weightChangeRate", weekly_rate_kg, new_rate),
+                ("starting weight", "startingWeight", starting_weight_kg, new_start),
+            ):
+                if asked is not None and _differs(stored.get(key), wanted):
+                    mismatches.append(
+                        f"{label} {_kg_text(_grams_to_kg(stored.get(key)))} kg (asked {_kg_text(asked)} kg)"
+                    )
+            date_moved_by_garmin = bool(new_target_date) and stored.get("targetDate") != new_target_date
+            if date_moved_by_garmin and not date_projected:
+                mismatches.append(f"target date {stored.get('targetDate')} (asked {new_target_date})")
+
+            def _goal(settings) -> dict:
+                return {
+                    "goal_type": settings.get("weightChangeType"),
+                    "starting_weight_kg": _grams_to_kg(settings.get("startingWeight")),
+                    "target_weight_kg": _grams_to_kg(settings.get("targetWeightGoal")),
+                    "weekly_rate_kg": _grams_to_kg(settings.get("weightChangeRate")),
+                    "target_date": settings.get("targetDate"),
+                }
+
+            def _nutrition(settings) -> dict:
+                macros = settings.get("macroGoals")
+                macros = macros if isinstance(macros, dict) else {}
+                return {
+                    "calorie_goal": settings.get("calorieGoal"),
+                    "carbs_grams": macros.get("carbs"),
+                    "fat_grams": macros.get("fat"),
+                    "protein_grams": macros.get("protein"),
+                }
+
+            out = {
+                "status": "updated" if not mismatches else "not_applied",
+                "date": date,
+                **_goal(stored),
+                **_nutrition(stored),
+                "previous": _goal(before),
+            }
+            warnings = []
+            if mismatches:
+                warnings.append(
+                    "Garmin stored a different weight goal from the one requested: "
+                    + "; ".join(mismatches)
+                    + "."
+                )
+            if date_moved_by_garmin and date_projected:
+                warnings.append(
+                    f"Garmin set the target date to {stored.get('targetDate')} rather than "
+                    f"the {new_target_date} worked out from the rate."
+                )
+            if _nutrition(stored) != _nutrition(before):
+                changed = ", ".join(
+                    f"{key} {was} -> {_nutrition(stored)[key]}"
+                    for key, was in _nutrition(before).items()
+                    if _nutrition(stored)[key] != was
+                )
+                warnings.append(
+                    f"Garmin changed the calorie and macro goals with the weight goal: {changed}. "
+                    "Use set_nutrition_daily_settings to set them again if that was not wanted."
+                )
+            micro_warning = _micronutrient_change_warning(micros_before, stored) if read_back else None
+            if micro_warning:
+                warnings.append(micro_warning)
             if warnings:
                 out["warning"] = " ".join(warnings)
             return json.dumps(out, indent=2)
