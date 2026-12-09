@@ -92,6 +92,10 @@
       "description": "Remove a day's lifestyle logging entry for one behaviour"
     },
     {
+      "name": "copy_food_logs",
+      "description": "Copy logged foods to one or more other days (e.g. a repeat breakfast)"
+    },
+    {
       "name": "copy_workout",
       "description": "Duplicate a saved workout under a new name."
     },
@@ -106,6 +110,14 @@
     {
       "name": "create_custom_food",
       "description": "Create a custom food in the user's Garmin nutrition library"
+    },
+    {
+      "name": "create_custom_meal",
+      "description": "Save several foods as one custom meal, to log together later"
+    },
+    {
+      "name": "create_gear",
+      "description": "Add a piece of gear, e.g. a new pair of running shoes"
     },
     {
       "name": "create_manual_activity",
@@ -152,8 +164,16 @@
       "description": "Delete a custom food from the user's Garmin nutrition library"
     },
     {
+      "name": "delete_custom_meal",
+      "description": "Delete a saved custom meal (foods already logged from it stay logged)"
+    },
+    {
       "name": "delete_food_log",
       "description": "Delete a food log entry"
+    },
+    {
+      "name": "delete_sleep_note",
+      "description": "Remove the note from a night's sleep (the sleep itself is kept)"
     },
     {
       "name": "delete_training_plan",
@@ -244,6 +264,10 @@
       "description": "Get splits for an activity"
     },
     {
+      "name": "get_activity_step_details",
+      "description": "Get how each step of a structured workout went (e.g. each stride or interval)"
+    },
+    {
       "name": "get_activity_typed_splits",
       "description": "Get typed splits for an activity"
     },
@@ -320,6 +344,10 @@
       "description": "Search or list user's custom foods"
     },
     {
+      "name": "get_custom_meals",
+      "description": "List saved custom meals (groups of foods logged in one go)"
+    },
+    {
       "name": "get_cycling_ftp",
       "description": "Get the latest cycling Functional Threshold Power (FTP) data."
     },
@@ -376,6 +404,10 @@
       "description": "Estimate a composition-derived TDEE from logged intake, Garmin's"
     },
     {
+      "name": "get_exercise_stats",
+      "description": "Get strength training totals per exercise between two dates"
+    },
+    {
       "name": "get_fastest_splits",
       "description": "Get the fastest times per standard distance between two dates."
     },
@@ -414,6 +446,14 @@
     {
       "name": "get_health_snapshots_range",
       "description": "Get Health Snapshot sessions recorded between two dates."
+    },
+    {
+      "name": "get_health_status",
+      "description": "Get Health Status for a night: overnight metrics against your baseline"
+    },
+    {
+      "name": "get_health_status_range",
+      "description": "Get Health Status summaries for each day in a date range"
     },
     {
       "name": "get_heart_rate_zones",
@@ -708,6 +748,10 @@
       "description": "Log a food item to a meal on a date"
     },
     {
+      "name": "log_custom_meal",
+      "description": "Log every food of a saved custom meal"
+    },
+    {
       "name": "log_food",
       "description": "Quick-add a food entry with macro values to the nutrition log"
     },
@@ -716,12 +760,28 @@
       "description": "Log a lifestyle logging behaviour for a day (e.g. alcohol, illness, exercise)"
     },
     {
+      "name": "lookup_food_by_barcode",
+      "description": "Look up a packaged food by its barcode (EAN or UPC)"
+    },
+    {
       "name": "move_calendar_item",
       "description": "Move a calendar item (workout, note, event...) to another day."
     },
     {
+      "name": "move_food_logs",
+      "description": "Move logged foods to another day, or to another meal on the same day"
+    },
+    {
+      "name": "parse_food_description",
+      "description": "Turn a plain-English description into foods from Garmin's database"
+    },
+    {
       "name": "push_workout_to_device",
       "description": "Send a workout from the workout library to a Garmin device"
+    },
+    {
+      "name": "recognize_food_image",
+      "description": "Ask Garmin which foods are in a meal photo"
     },
     {
       "name": "remove_gear_from_activity",
@@ -760,6 +820,10 @@
       "description": "Browse Garmin's catalogue of training plans (running, cycling, strength...)."
     },
     {
+      "name": "send_scheduled_workouts_to_devices",
+      "description": "Send every scheduled workout on the Garmin calendar to your watch"
+    },
+    {
       "name": "set_activity_description",
       "description": "Set or update the free-text description (notes) of an activity."
     },
@@ -792,6 +856,10 @@
       "description": "Set and persist the default directory for downloaded activity files."
     },
     {
+      "name": "set_gear_status",
+      "description": "Retire a piece of gear, or bring retired gear back into use"
+    },
+    {
       "name": "set_heart_rate_zones",
       "description": "Set an account-level heart-rate training-zone configuration for one sport."
     },
@@ -804,8 +872,16 @@
       "description": "Set the perceived effort (RPE) for an activity."
     },
     {
+      "name": "set_sleep_note",
+      "description": "Add or replace the note on a night's sleep (e.g. \"Christmas party\")"
+    },
+    {
       "name": "set_weight_goal",
       "description": "Change the weight goal behind the nutrition plan (target weight, weekly rate, gain or loss)."
+    },
+    {
+      "name": "track_lifestyle_behaviors",
+      "description": "Turn lifestyle logging behaviours on or off (which ones you track)"
     },
     {
       "name": "unschedule_workout",
@@ -826,6 +902,14 @@
     {
       "name": "update_custom_food",
       "description": "Update an existing custom food in the user's Garmin nutrition library"
+    },
+    {
+      "name": "update_food_log",
+      "description": "Change the amount, serving or time/meal of a logged food"
+    },
+    {
+      "name": "update_gear",
+      "description": "Edit a piece of gear: name, make/model, retirement distance, notes or default activities"
     },
     {
       "name": "update_workout",

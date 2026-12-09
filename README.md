@@ -28,21 +28,21 @@ Garmin's API is accessed via the awesome [python-garminconnect](https://github.c
 This MCP server implements **110+ tools** covering ~90% of the [python-garminconnect](https://github.com/cyberjunky/python-garminconnect) library (v0.3.20):
 
 - ✅ Activity Management (21 tools) - includes write tools for type, description, event type, perceived effort, feel, and exercise sets
-- ✅ Health & Wellness (37 tools) - includes custom lightweight summary tools and lifestyle logging (read and write)
+- ✅ Health & Wellness (42 tools) - includes custom lightweight summary tools, Health Status, sleep notes and lifestyle logging (read, write and choosing what's tracked)
 - ✅ Training & Performance (13 tools) - includes CTL/ATL/TSB, HRV, VO2 max, and respiration trends
-- ✅ Workouts (8 tools)
+- ✅ Workouts (9 tools) - including sending every scheduled workout to your devices
 - ✅ Devices (8 tools) - includes sending a workout to a device
-- ✅ Gear Management (5 tools)
+- ✅ Gear Management (8 tools) - including adding, editing and retiring gear
 - ✅ Weight Tracking (5 tools)
 - ✅ Challenges & Badges (10 tools)
-- ✅ Nutrition (16 tools) - food logs, meals, custom foods, food logging, daily calorie and macro goals, the weight goal, and multi-day intake summaries
+- ✅ Nutrition (26 tools) - food logs, meals, custom foods and custom meals, food logging, editing/moving/copying logged foods, food lookup by description, barcode or photo, daily calorie and macro goals, the weight goal, and multi-day intake summaries
 - ✅ Women's Health (3 tools)
 - ✅ User Profile (3 tools)
 - ✅ High-Level Workout Builders (4 tools) - create and schedule workouts without writing JSON
 - ✅ Courses (5 tools) - list / get details / upload GPX as course / download GPX / delete course
-- ✅ Activity Analysis (2 tools) - FIT file parsing, Power Duration Curve; requires power meter and/or Di2
+- ✅ Activity Analysis (3 tools) - FIT file parsing, Power Duration Curve (requires power meter and/or Di2), and per-step results of structured workouts
 - ✅ Activity File Downloads (2 tools) - download activity files in FIT, GPX, TCX, or CSV format
-- ✅ Performance (10 tools) - one-rep max and its history, strength benchmarks, running economy, stamina curve, fastest splits, PacePro pace bands, training readiness and heat/altitude acclimation over a date range
+- ✅ Performance (11 tools) - one-rep max and its history, strength totals per exercise, strength benchmarks, running economy, stamina curve, fastest splits, PacePro pace bands, training readiness and heat/altitude acclimation over a date range
 - ✅ Planning (16 tools) - calendar week view, race events (view, edit, delete), calendar notes, moving calendar items, the training plan catalogue (search, schedule, remove), and editing or copying a saved workout in place
 - ✅ Health Records (8 tools) - naps, Health Snapshots, ECG recordings, lifetime totals
 
@@ -118,7 +118,7 @@ If you need any of these endpoints, please [open an issue](https://github.com/Ta
 
 ## Tool Filtering
 
-This server registers 195 tools by default, which is a lot of context for an
+This server registers 216 tools by default, which is a lot of context for an
 LLM to carry in every session. You can expose only the tools you need with
 three optional environment variables:
 
@@ -138,11 +138,11 @@ stops the server at startup with the list of known profiles.
 | Profile | Tools | What it covers |
 |---|---:|---|
 | `minimal` | 20 | Recent activities with splits, daily stats, sleep, HRV, stress, body battery, training readiness and status |
-| `health` | 64 | Every health_wellness tool plus weight, body composition, blood pressure, hydration, women's health, fitness age, HRV and respiration trends, naps, Health Snapshots, ECG and lifetime totals |
-| `activities` | 41 | Activity list, detail, splits and edits; FIT analysis and power curve; gear; courses |
-| `workouts` | 46 | Workout library, upload, edit in place, copy, schedule and delete; the high-level builders; the calendar, calendar notes and events; training plans; one-rep max and pace bands |
-| `training` | 52 | Training status, load, effect, VO2max, FTP, lactate threshold, endurance and hill scores, readiness, recovery time, personal records, race predictions, goals, badges, running economy, stamina curve, fastest splits, one-rep max, readiness and acclimation history, active training plans |
-| `nutrition` | 24 | Food log, custom foods, daily nutrition settings, weight goal, hydration, energy balance |
+| `health` | 69 | Every health_wellness tool plus weight, body composition, blood pressure, hydration, women's health, fitness age, HRV and respiration trends, naps, Health Snapshots, ECG and lifetime totals |
+| `activities` | 45 | Activity list, detail, splits, workout step details and edits; FIT analysis and power curve; gear (add, edit, retire); courses |
+| `workouts` | 48 | Workout library, upload, edit in place, copy, schedule and delete; the high-level builders; the calendar, calendar notes and events; training plans; one-rep max, exercise stats and pace bands; sending scheduled workouts to devices |
+| `training` | 53 | Training status, load, effect, VO2max, FTP, lactate threshold, endurance and hill scores, readiness, recovery time, personal records, race predictions, goals, badges, running economy, stamina curve, fastest splits, one-rep max, readiness and acclimation history, active training plans |
+| `nutrition` | 34 | Food log (log, edit, move, copy), food lookup by description, barcode or photo, custom foods and meals, daily nutrition settings, weight goal, hydration, energy balance |
 
 Every profile also includes the identity and unit tools (`get_full_name`, `get_heart_rate_zones`, `get_unit_system`, `get_user_profile`, `get_userprofile_settings`), so the
 client can label the numbers it gets back.

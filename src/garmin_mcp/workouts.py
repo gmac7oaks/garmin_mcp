@@ -7,6 +7,8 @@ import sys
 import datetime
 from typing import Any, Dict, List, Optional, Union
 
+from garmin_mcp.write_errors import WriteTracker
+
 _DATE_RE = re.compile(r'\d{4}-\d{2}-\d{2}')
 
 
@@ -1718,5 +1720,24 @@ def register_tools(app):
             "failed": total - succeeded,
             "results": results
         }, indent=2)
+
+    @app.tool()
+    async def send_scheduled_workouts_to_devices() -> str:
+        """Send every scheduled workout on the Garmin calendar to your watch
+
+        The same as the app's "send to device": the watch picks them up at its
+        next sync. Safe to repeat. To send one workout, use push_workout_to_device.
+        """
+        tracker = WriteTracker("send_scheduled_workouts_to_devices", "Error sending scheduled workouts")
+        try:
+            tracker.sending()
+            garmin_client.send_scheduled_workouts_to_devices()
+            tracker.committed()
+            return json.dumps({
+                "status": "sent",
+                "message": "Scheduled workouts queued for your devices; they arrive at the next watch sync.",
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
 
     return app

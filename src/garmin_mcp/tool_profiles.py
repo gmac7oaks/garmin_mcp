@@ -1,6 +1,6 @@
 """Built-in tool profiles for GARMIN_TOOL_PROFILE.
 
-The server registers 195 tools. A profile narrows that to one area so an LLM
+The server registers 216 tools. A profile narrows that to one area so an LLM
 client carries less context, without the user having to list tool names in
 GARMIN_ENABLED_TOOLS. Each profile is a set of registered tool names; a unit
 test checks every name here against the tools the modules actually register,
@@ -106,6 +106,11 @@ HEALTH_TOOLS = CORE_TOOLS | frozenset(
         "get_health_snapshots_range",
         "get_lifetime_totals",
         "get_naps",
+        "delete_sleep_note",
+        "get_health_status",
+        "get_health_status_range",
+        "set_sleep_note",
+        "track_lifestyle_behaviors",
     }
 )
 
@@ -151,6 +156,10 @@ ACTIVITIES_TOOLS = CORE_TOOLS | frozenset(
         "get_course_details",
         "get_courses",
         "upload_course",
+        "create_gear",
+        "get_activity_step_details",
+        "set_gear_status",
+        "update_gear",
     }
 )
 
@@ -202,6 +211,8 @@ WORKOUTS_TOOLS = CORE_TOOLS | frozenset(
         "get_one_rep_max_history",
         "get_strength_benchmarks",
         "get_pace_bands",
+        "get_exercise_stats",
+        "send_scheduled_workouts_to_devices",
     }
 )
 
@@ -260,6 +271,7 @@ TRAINING_TOOLS = CORE_TOOLS | frozenset(
         "get_calendar_week",
         "get_training_plan",
         "get_training_plan_tasks",
+        "get_exercise_stats",
     }
 )
 
@@ -286,6 +298,16 @@ NUTRITION_TOOLS = CORE_TOOLS | frozenset(
         "add_hydration_data",
         "get_energy_balance",
         "get_hydration_data",
+        "copy_food_logs",
+        "create_custom_meal",
+        "delete_custom_meal",
+        "get_custom_meals",
+        "log_custom_meal",
+        "lookup_food_by_barcode",
+        "move_food_logs",
+        "parse_food_description",
+        "recognize_food_image",
+        "update_food_log",
     }
 )
 
