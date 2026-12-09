@@ -2113,7 +2113,7 @@ def register_tools(app):
             # 20 at a time as the web app does.
             meals: list = []
             while len(meals) < 200:
-                page = garmin_client.get_custom_meals(query=query or "", start=len(meals), limit=20)
+                page = garmin_client.get_custom_meals(query=(query or "").strip() or None, start=len(meals), limit=20)
                 batch = (page or {}).get("customMeals") if isinstance(page, dict) else page
                 if not batch:
                     break
