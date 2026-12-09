@@ -290,7 +290,17 @@ async def test_get_custom_meals(nutrition_app, mock_garmin_client):
     mock_garmin_client.get_custom_meals = Mock(return_value={"customMeals": [{"customMealId": 5, "name": "Usual breakfast"}]})
     result = await nutrition_app.call_tool("get_custom_meals", {"query": "breakfast"})
     assert "Usual breakfast" in _text(result)
-    mock_garmin_client.get_custom_meals.assert_called_once_with(query="breakfast", limit=50)
+    mock_garmin_client.get_custom_meals.assert_called_once_with(query="breakfast", start=0, limit=20)
+
+
+@pytest.mark.asyncio
+async def test_get_custom_meals_pages_20_at_a_time(nutrition_app, mock_garmin_client):
+    first = {"customMeals": [{"customMealId": i} for i in range(20)], "hasMore": True}
+    second = {"customMeals": [{"customMealId": 20}], "hasMore": False}
+    mock_garmin_client.get_custom_meals = Mock(side_effect=[first, second])
+    data = _json(await nutrition_app.call_tool("get_custom_meals", {}))
+    assert len(data["customMeals"]) == 21
+    assert mock_garmin_client.get_custom_meals.call_args_list[1].kwargs == {"query": "", "start": 20, "limit": 20}
 
 
 @pytest.mark.asyncio
@@ -530,6 +540,9 @@ async def test_get_activity_step_details(mock_garmin_client):
     mock_garmin_client.get_activity_step_details = Mock(return_value={"steps": [{"stepIndex": 1}]})
     result = await app.call_tool("get_activity_step_details", {"activity_id": 25310039700})
     assert "stepIndex" in _text(result)
+    mock_garmin_client.get_activity_step_details.return_value = {"activityId": 0, "detailsAvailable": False}
+    result = await app.call_tool("get_activity_step_details", {"activity_id": 25301782427})
+    assert "No workout step details" in _text(result)
     mock_garmin_client.get_activity_step_details.side_effect = Exception("API Error")
     result = await app.call_tool("get_activity_step_details", {"activity_id": 25310039700})
     assert "Error retrieving workout step details" in _text(result)
