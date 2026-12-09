@@ -6,6 +6,8 @@ import json
 import logging
 from typing import Any, Dict, List, Optional, Union
 
+from garmin_mcp.write_errors import WriteTracker
+
 # The garmin_client will be set by the main file
 garmin_client = None
 logger = logging.getLogger(__name__)
@@ -287,5 +289,130 @@ def register_tools(app):
                     f"for activity {activity_id}."
                 )
             return f"Error removing gear from activity: {str(e)}"
+
+    @app.tool()
+    async def create_gear(
+        brand: str,
+        model: str,
+        name: str,
+        first_use_date: str,
+        gear_type: str = "SHOES",
+        max_distance_km: Optional[float] = None,
+        notes: str = "",
+        default_for: Optional[List[str]] = None,
+    ) -> str:
+        """Add a piece of gear, e.g. a new pair of running shoes
+
+        Garmin then counts distance on it for every activity it's linked to.
+        Not safe to repeat: each call adds another item, so check get_gear first.
+
+        Args:
+            brand: Make, e.g. "Nike"
+            model: Model, e.g. "Pegasus 41"
+            name: Nickname shown in Garmin Connect
+            first_use_date: First used, YYYY-MM-DD
+            gear_type: SHOES (default; the only type confirmed), or BIKE etc.
+            max_distance_km: Optional distance at which Garmin suggests retiring it
+            notes: Optional notes
+            default_for: Activity types it is the default for, lowercase, e.g. ["running", "trail_running"]
+        """
+        import datetime as _dt
+
+        try:
+            _dt.date.fromisoformat(first_use_date)
+        except ValueError:
+            return f"Invalid first_use_date {first_use_date!r} - use YYYY-MM-DD."
+        if not (brand and model and name):
+            return "brand, model and name are all needed."
+        if max_distance_km is not None and max_distance_km <= 0:
+            return "max_distance_km must be above 0."
+        tracker = WriteTracker("create_gear", "Error creating gear")
+        try:
+            tracker.sending()
+            result = garmin_client.create_gear(
+                gear_type.upper(), brand, model, name, first_use_date,
+                usage_type="DISTANCE", max_usage_distance_km=max_distance_km,
+                notes=notes or "", activity_type_keys=[k.lower() for k in default_for] if default_for else None,
+            )
+            tracker.committed()
+            return json.dumps({"status": "created", "gear": result}, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    def _dashed_uuid(uuid: str) -> str:
+        raw = (uuid or "").replace("-", "").lower()
+        if len(raw) != 32:
+            return uuid
+        return f"{raw[:8]}-{raw[8:12]}-{raw[12:16]}-{raw[16:20]}-{raw[20:]}"
+
+    @app.tool()
+    async def update_gear(
+        gear_uuid: str,
+        name: Optional[str] = None,
+        brand: Optional[str] = None,
+        model: Optional[str] = None,
+        max_distance_km: Optional[float] = None,
+        notes: Optional[str] = None,
+        default_for: Optional[List[str]] = None,
+    ) -> str:
+        """Edit a piece of gear: name, make/model, retirement distance, notes or default activities
+
+        Only the fields given change. default_for replaces the activity types
+        it is the default for (lowercase, e.g. ["running"]; [] clears them).
+        max_distance_km=0 removes the retirement distance; notes="" clears the
+        note. Safe to repeat.
+
+        Args:
+            gear_uuid: Gear uuid from get_gear (with or without dashes)
+            name: New nickname
+            brand: New make
+            model: New model
+            max_distance_km: New retirement distance in km
+            notes: New notes
+            default_for: Activity types this gear is the default for
+        """
+        if all(v is None for v in (name, brand, model, max_distance_km, notes, default_for)):
+            return "Give at least one field to change."
+        if max_distance_km is not None and max_distance_km < 0:
+            return "max_distance_km can't be negative."
+        tracker = WriteTracker("update_gear", "Error updating gear")
+        try:
+            kwargs = {k: v for k, v in {
+                "name": name, "brand": brand, "model": model,
+                "max_usage_distance_km": max_distance_km, "notes": notes,
+            }.items() if v is not None}
+            if default_for is not None:
+                kwargs["activity_type_keys"] = [k.lower() for k in default_for]
+            tracker.sending()
+            result = garmin_client.update_gear(_dashed_uuid(gear_uuid), **kwargs)
+            tracker.committed()
+            return json.dumps({"status": "updated", "gear": result}, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def set_gear_status(gear_uuid: str, status: str) -> str:
+        """Retire a piece of gear, or bring retired gear back into use
+
+        Retired gear keeps its history but is no longer offered for new
+        activities. Safe to repeat.
+
+        Args:
+            gear_uuid: Gear uuid from get_gear (with or without dashes)
+            status: "retired" or "active"
+        """
+        wanted = (status or "").strip().upper()
+        if wanted == "RETIRE":
+            wanted = "RETIRED"
+        if wanted not in ("RETIRED", "ACTIVE"):
+            return "status must be 'retired' or 'active'."
+        tracker = WriteTracker("set_gear_status", "Error changing gear status")
+        try:
+            tracker.sending()
+            garmin_client.set_gear_status(_dashed_uuid(gear_uuid), wanted)
+            tracker.committed()
+            return json.dumps({"status": "updated", "gear_uuid": gear_uuid, "gear_status": wanted}, indent=2)
+        except Exception as e:
+            return tracker.error(e)
 
     return app

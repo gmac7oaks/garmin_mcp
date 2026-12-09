@@ -2202,4 +2202,22 @@ def register_tools(app):
         except Exception as e:
             return f"Error setting FIT download directory: {str(e)}"
 
+    @app.tool()
+    async def get_activity_step_details(activity_id: int) -> str:
+        """Get how each step of a structured workout went (e.g. each stride or interval)
+
+        For an activity recorded from a Garmin workout: per workout step, the
+        target and what was actually run (time, distance, pace, heart rate...).
+
+        Args:
+            activity_id: ID of the activity
+        """
+        try:
+            data = garmin_client.get_activity_step_details(activity_id)
+            if not data:
+                return f"No workout step details for activity {activity_id} (it may not have been a structured workout)."
+            return json.dumps(data, indent=2)
+        except Exception as e:
+            return f"Error retrieving workout step details: {str(e)}"
+
     return app

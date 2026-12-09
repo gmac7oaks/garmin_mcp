@@ -2113,4 +2113,200 @@ def register_tools(app):
         except Exception as e:
             return f"Error retrieving recovery time remaining: {str(e)}"
 
+    # --- Health Status --------------------------------------------------------
+
+    @app.tool()
+    async def get_health_status(date: str) -> str:
+        """Get Health Status for a night: overnight metrics against your baseline
+
+        The Garmin Connect Health Status page: HRV, resting heart rate,
+        respiration, pulse ox and skin temperature from the night, each with
+        the personal baseline range Garmin compares it with.
+
+        Args:
+            date: Date in YYYY-MM-DD format (the morning after the night)
+        """
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        try:
+            data = garmin_client.get_health_status(date)
+            if not data:
+                return f"No Health Status for {date}."
+            return json.dumps(data, indent=2)
+        except Exception as e:
+            return f"Error retrieving Health Status: {str(e)}"
+
+    @app.tool()
+    async def get_health_status_range(start_date: str, end_date: str) -> str:
+        """Get Health Status summaries for each day in a date range
+
+        Args:
+            start_date: Start date in YYYY-MM-DD format
+            end_date: End date in YYYY-MM-DD format
+        """
+        try:
+            start = datetime.date.fromisoformat(start_date)
+            end = datetime.date.fromisoformat(end_date)
+        except ValueError:
+            return "Dates must be in YYYY-MM-DD format."
+        if end < start:
+            return "end_date must be on or after start_date."
+        if (end - start).days > 92:
+            return "Ask for at most 93 days at a time."
+        try:
+            data = garmin_client.get_health_status_range(start_date, end_date)
+            if not data:
+                return f"No Health Status between {start_date} and {end_date}."
+            return json.dumps(data, indent=2)
+        except Exception as e:
+            return f"Error retrieving Health Status range: {str(e)}"
+
+    # --- Sleep notes ----------------------------------------------------------
+
+    def _sleep_note(date: str):
+        data = garmin_client.get_sleep_data(date) or {}
+        return (data.get("dailySleepDTO") or {}).get("userNote")
+
+    @app.tool()
+    async def set_sleep_note(date: str, note: str) -> str:
+        """Add or replace the note on a night's sleep (e.g. "Christmas party")
+
+        Replaces any note already there; the old note is returned. Safe to
+        repeat with the same note.
+
+        Args:
+            date: Date of the sleep in YYYY-MM-DD format (the morning it ended)
+            note: The note text
+        """
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        if not note or not note.strip():
+            return "The note is empty; use delete_sleep_note to remove a note."
+        tracker = WriteTracker("set_sleep_note", "Error setting sleep note")
+        try:
+            try:
+                previous = _sleep_note(date)
+            except Exception:
+                previous = None
+            tracker.sending()
+            garmin_client.set_sleep_note(date, note.strip())
+            tracker.committed()
+            try:
+                stored = _sleep_note(date)
+            except Exception:
+                stored = None
+            return json.dumps({
+                "status": "set" if stored == note.strip() else "not_verified",
+                "date": date, "note": stored, "previous": previous,
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def delete_sleep_note(date: str) -> str:
+        """Remove the note from a night's sleep (the sleep itself is kept)
+
+        Args:
+            date: Date of the sleep in YYYY-MM-DD format
+        """
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        tracker = WriteTracker("delete_sleep_note", "Error deleting sleep note")
+        try:
+            previous = _sleep_note(date)
+            if not previous:
+                return json.dumps({"status": "nothing_to_delete", "date": date})
+            tracker.sending()
+            garmin_client.delete_sleep_note(date)
+            tracker.committed()
+            try:
+                stored = _sleep_note(date)
+            except Exception:
+                stored = "unknown"
+            return json.dumps({
+                "status": "deleted" if not stored else "not_verified",
+                "date": date, "previous": previous,
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    # --- Which lifestyle behaviours are tracked ------------------------------
+
+    @app.tool()
+    async def track_lifestyle_behaviors(
+        add: Optional[List[str]] = None,
+        remove: Optional[List[str]] = None,
+        date: str = "",
+    ) -> str:
+        """Turn lifestyle logging behaviours on or off (which ones you track)
+
+        Adds and removes behaviours by name or id (see get_lifestyle_behaviors)
+        while keeping the rest of the tracked list as it is. Applies from the
+        date on (default today). Only tracked behaviours can be logged. Safe
+        to repeat.
+
+        Args:
+            add: Behaviours to start tracking, e.g. ["Morning Caffeine", "Late Meals"]
+            remove: Behaviours to stop tracking
+            date: Date the change applies from, YYYY-MM-DD (default today)
+        """
+        add = [a for a in (add or []) if str(a).strip()]
+        remove = [r for r in (remove or []) if str(r).strip()]
+        if not add and not remove:
+            return "Give behaviours to add or remove."
+        date = (date or "").strip() or datetime.date.today().isoformat()
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        tracker = WriteTracker("track_lifestyle_behaviors", "Error changing tracked lifestyle behaviours")
+        try:
+            behaviors = _lifestyle_behaviors_for(date)
+            if not behaviors or not any("tracked" in b for b in behaviors):
+                return "Couldn't read the current tracked list, so nothing was changed."
+            tracked = {int(b["behaviourId"]) for b in behaviors if b.get("tracked")}
+            names = {int(b["behaviourId"]): b.get("name") for b in behaviors}
+            added, removed = [], []
+            for item in add:
+                match, error = _match_lifestyle_behavior(behaviors, item)
+                if error:
+                    return error
+                bid = int(match["behaviourId"])
+                if bid not in tracked:
+                    tracked.add(bid)
+                    added.append(names[bid])
+            for item in remove:
+                match, error = _match_lifestyle_behavior(behaviors, item)
+                if error:
+                    return error
+                bid = int(match["behaviourId"])
+                if bid in tracked:
+                    tracked.discard(bid)
+                    removed.append(names[bid])
+            if not added and not removed:
+                return json.dumps({"status": "unchanged", "date": date, "tracked": sorted(names[i] for i in tracked)}, indent=2)
+            if not tracked:
+                return "That would stop tracking every behaviour; keep at least one."
+            tracker.sending()
+            garmin_client.set_tracked_lifestyle_behaviors(sorted(tracked), date)
+            tracker.committed()
+            try:
+                now_tracked = {int(b["behaviourId"]) for b in _lifestyle_behaviors_for(date) if b.get("tracked")}
+                verified = now_tracked == tracked
+            except Exception:
+                verified = False
+            return json.dumps({
+                "status": "updated" if verified else "not_verified",
+                "date": date, "added": added, "removed": removed,
+                "tracked": sorted(names[i] for i in tracked),
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
     return app

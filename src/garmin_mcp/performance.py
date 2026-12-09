@@ -245,4 +245,36 @@ def register_tools(app):
         except Exception as e:
             return f"Error retrieving acclimation history: {str(e)}"
 
+    @app.tool()
+    async def get_exercise_stats(
+        start_date: str,
+        end_date: str,
+        aggregation: str = "daily",
+        activity_type: str = "strength_training",
+    ) -> str:
+        """Get strength training totals per exercise between two dates
+
+        For each day (or month) with data: every exercise's category and
+        sub-category (e.g. BENCH_PRESS / BARBELL_BENCH_PRESS), total sets,
+        total reps, total volume (weight x reps), max weight and time. Useful
+        for tracking progressive overload.
+
+        Args:
+            start_date: Start date in YYYY-MM-DD format
+            end_date: End date in YYYY-MM-DD format
+            aggregation: daily or monthly
+            activity_type: Activity type key, e.g. strength_training or hiit
+        """
+        if aggregation not in ("daily", "monthly"):
+            return "aggregation must be daily or monthly."
+        try:
+            data = garmin_client.get_exercise_stats(
+                start_date, end_date, aggregation=aggregation, activity_type=activity_type
+            )
+            if not data:
+                return f"No {activity_type} exercise data between {start_date} and {end_date}."
+            return _dump(data)
+        except Exception as e:
+            return f"Error retrieving exercise stats: {str(e)}"
+
     return app

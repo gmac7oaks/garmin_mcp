@@ -280,6 +280,37 @@ def _find_food_log_entry(data, log_id):
     return None
 
 
+def _meal_id_for_time(meal_date: str, meal_time: str):
+    """The mealId whose time window contains meal_time on meal_date (Snacks if none)."""
+    meals_data = garmin_client.connectapi(f"/nutrition-service/meals/{meal_date}")
+    meals = (meals_data or {}).get("meals", [])
+    for m in meals:
+        start = m.get("startTime")
+        end = m.get("endTime")
+        if start and end and start <= meal_time <= end:
+            return m["mealId"]
+    snacks = next((m for m in meals if m.get("mealName") == "SNACKS"), None)
+    if snacks is None:
+        raise ValueError(f"No nutrition meal windows found for {meal_date}")
+    return snacks["mealId"]
+
+
+def _food_log_entry_summary(entry):
+    """The parts of a logged food worth showing: name, amount, meal and time."""
+    if not entry:
+        return None
+    meta = entry.get("foodMetaData") or {}
+    serving = entry.get("nutritionContent") or {}
+    return {
+        "food": meta.get("foodName"),
+        "servings": entry.get("servingQty"),
+        "serving_id": serving.get("servingId"),
+        "meal_id": entry.get("mealId"),
+        "meal_time": entry.get("mealTime"),
+        "calories_per_serving": serving.get("calories"),
+    }
+
+
 def configure(client):
     """Configure the module with the Garmin client instance"""
     global garmin_client
@@ -1801,5 +1832,384 @@ def register_tools(app):
                         "food library before retrying; reuse the existing food to log it."
                     )
             return json.dumps(error, indent=2)
+
+    # --- Food lookup: description, barcode, photo ---------------------------
+
+    @app.tool()
+    async def parse_food_description(text: str) -> str:
+        """Turn a plain-English description into foods from Garmin's database
+
+        For example "2 eggs and a slice of toast". Returns the matching foods
+        with their servings and macros; nothing is logged. Log a result with
+        log_custom_food (pass its food_id, serving_id and source).
+
+        Args:
+            text: What was eaten, in plain words
+        """
+        if not text or not text.strip():
+            return "Describe the food, e.g. '2 eggs and toast'."
+        try:
+            result = garmin_client.parse_food_description(text.strip())
+            if not result:
+                return f"Garmin found no foods for '{text}'."
+            return json.dumps(result, indent=2)
+        except Exception as e:
+            return f"Error parsing food description: {str(e)}"
+
+    @app.tool()
+    async def lookup_food_by_barcode(barcode: str) -> str:
+        """Look up a packaged food by its barcode (EAN or UPC)
+
+        Returns the matching food with its servings and macros; nothing is
+        logged. Log it with log_custom_food (pass its food_id, serving_id and
+        source).
+
+        Args:
+            barcode: The digits under the barcode, as a string so leading zeros are kept
+        """
+        code = re.sub(r"[\s-]", "", barcode or "")
+        if not code.isdigit() or not 6 <= len(code) <= 14:
+            return f"'{barcode}' doesn't look like a barcode: give the 8-14 digits under it."
+        try:
+            result = garmin_client.lookup_food_by_barcode(code)
+            if not result:
+                return f"No food found for barcode {code}."
+            return json.dumps(result, indent=2)
+        except GarminConnectConnectionError as e:
+            if _has_http_status(e, 404):
+                return f"No food found for barcode {code}."
+            return f"Error looking up barcode: {str(e)}"
+        except Exception as e:
+            return f"Error looking up barcode: {str(e)}"
+
+    @app.tool()
+    async def recognize_food_image(
+        image_url: Optional[str] = None, image_base64: Optional[str] = None
+    ) -> str:
+        """Ask Garmin which foods are in a meal photo
+
+        Garmin's photo recognition (as in the Garmin Connect app) returns the
+        foods it sees, shaped like search_foods results; nothing is logged.
+        Give the photo as an https link to a JPEG or PNG, or as base64 (only
+        practical for small images). Photos over 10 MB are refused.
+
+        Args:
+            image_url: https link to the photo
+            image_base64: The photo's bytes as base64, instead of a link
+        """
+        import base64
+        import os
+        import tempfile
+
+        if bool(image_url) == bool(image_base64):
+            return "Give either image_url or image_base64."
+        max_bytes = 10 * 1024 * 1024
+        try:
+            if image_url:
+                if not image_url.lower().startswith("https://"):
+                    return "image_url must be an https link."
+                resp = requests.get(image_url, timeout=20, stream=True)
+                resp.raise_for_status()
+                data = b""
+                for chunk in resp.iter_content(64 * 1024):
+                    data += chunk
+                    if len(data) > max_bytes:
+                        return "That photo is over 10 MB."
+            else:
+                payload = image_base64.split(",", 1)[-1] if image_base64.startswith("data:") else image_base64
+                try:
+                    data = base64.b64decode(payload, validate=True)
+                except Exception:
+                    return "image_base64 isn't valid base64."
+                if len(data) > max_bytes:
+                    return "That photo is over 10 MB."
+            if data[:3] == b"\xff\xd8\xff":
+                suffix = ".jpg"
+            elif data[:8] == b"\x89PNG\r\n\x1a\n":
+                suffix = ".png"
+            else:
+                return "That isn't a JPEG or PNG photo."
+            fd, path = tempfile.mkstemp(suffix=suffix)
+            try:
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data)
+                result = garmin_client.recognize_food_image(path)
+            finally:
+                try:
+                    os.unlink(path)
+                except OSError:
+                    pass
+            foods = (result or {}).get("foods") if isinstance(result, dict) else result
+            if not foods:
+                return "Garmin didn't recognise any foods in that photo."
+            return json.dumps(result, indent=2)
+        except Exception as e:
+            return f"Error recognising food photo: {str(e)}"
+
+    # --- Editing logged food ---------------------------------------------------
+
+    @app.tool()
+    async def update_food_log(
+        meal_date: str,
+        log_id: str,
+        servings: Optional[float] = None,
+        serving_id: Optional[str] = None,
+        meal_time: Optional[str] = None,
+    ) -> str:
+        """Change the amount, serving or time/meal of a logged food
+
+        Use get_nutrition_daily_food_log to find the logId. Only the fields
+        given change; everything else stays as logged. A new meal_time also
+        moves the entry to the meal whose time window contains it (Snacks if
+        none). Reads the day back to confirm and returns the entry before and
+        after.
+
+        Args:
+            meal_date: Date of the logged food in YYYY-MM-DD format
+            log_id: The entry's logId (32-char hex) from get_nutrition_daily_food_log
+            servings: New number of servings, e.g. 1.5
+            serving_id: New serving id (one of the food's servings)
+            meal_time: New time in HH:MM:SS format
+        """
+        if servings is None and serving_id is None and meal_time is None:
+            return "Give at least one of servings, serving_id or meal_time to change."
+        if servings is not None and not (0 < servings <= 100):
+            return "servings must be more than 0 and at most 100."
+        tracker = WriteTracker("update_food_log", "Error updating food log")
+        try:
+            _validate_meal_datetime(meal_date, meal_time or "12:00:00")
+            url = f"/nutrition-service/food/logs/{meal_date}"
+            before = _find_food_log_entry(garmin_client.connectapi(url), log_id)
+            if before is None:
+                return json.dumps({"status": "not_found", "log_id": log_id, "meal_date": meal_date})
+            meal_id = _meal_id_for_time(meal_date, meal_time) if meal_time else None
+            tracker.sending()
+            garmin_client.update_food_log(
+                meal_date, log_id, servings=servings, serving_id=serving_id,
+                meal_id=meal_id, meal_time=meal_time,
+            )
+            tracker.committed()
+            after = None
+            try:
+                after = _find_food_log_entry(garmin_client.connectapi(url), log_id)
+            except Exception:
+                pass
+            verified = after is not None and (servings is None or math.isclose(float(after.get("servingQty") or 0), servings))
+            return json.dumps({
+                "status": "updated" if verified else "not_verified",
+                "log_id": log_id,
+                "meal_date": meal_date,
+                "before": _food_log_entry_summary(before),
+                "after": _food_log_entry_summary(after),
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def move_food_logs(
+        from_date: str,
+        to_date: str,
+        log_ids: list[str],
+        meal_time: Optional[str] = None,
+    ) -> str:
+        """Move logged foods to another day, or to another meal on the same day
+
+        Use get_nutrition_daily_food_log to find the logIds. Without
+        meal_time the entries keep their meal and time; with meal_time they go
+        to the meal whose time window contains it on to_date (Snacks if none).
+
+        Args:
+            from_date: Date the foods are logged on, YYYY-MM-DD
+            to_date: Date to move them to, YYYY-MM-DD (can be the same day)
+            log_ids: logIds of the entries to move
+            meal_time: Optional new time HH:MM:SS, which also picks the meal
+        """
+        if not log_ids:
+            return "Give at least one log_id."
+        tracker = WriteTracker("move_food_logs", "Error moving food logs")
+        try:
+            _validate_meal_datetime(from_date, "12:00:00")
+            _validate_meal_datetime(to_date, meal_time or "12:00:00")
+            if from_date == to_date and not meal_time:
+                return "Same day: give meal_time to move the entries to another meal."
+            day = garmin_client.connectapi(f"/nutrition-service/food/logs/{from_date}")
+            missing = [i for i in log_ids if _find_food_log_entry(day, i) is None]
+            if missing:
+                return json.dumps({"status": "not_found", "from_date": from_date, "missing_log_ids": missing})
+            meal_id = _meal_id_for_time(to_date, meal_time) if meal_time else None
+            tracker.sending()
+            garmin_client.move_food_logs(
+                from_date, to_date, list(log_ids),
+                target_meal_id=meal_id, target_meal_time=meal_time,
+            )
+            tracker.committed()
+            return json.dumps({
+                "status": "moved", "from_date": from_date, "to_date": to_date,
+                "log_ids": list(log_ids), "meal_time": meal_time,
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def copy_food_logs(
+        from_date: str,
+        to_dates: list[str],
+        log_ids: list[str],
+        meal_time: Optional[str] = None,
+    ) -> str:
+        """Copy logged foods to one or more other days (e.g. a repeat breakfast)
+
+        Use get_nutrition_daily_food_log to find the logIds. The copies keep
+        their meal and time unless meal_time is given, which also picks the
+        meal on each target day. Not safe to repeat: every call adds copies.
+
+        Args:
+            from_date: Date the foods are logged on, YYYY-MM-DD
+            to_dates: Dates to copy them to, YYYY-MM-DD
+            log_ids: logIds of the entries to copy
+            meal_time: Optional time HH:MM:SS for the copies
+        """
+        if not log_ids or not to_dates:
+            return "Give at least one log_id and one target date."
+        tracker = WriteTracker("copy_food_logs", "Error copying food logs")
+        try:
+            _validate_meal_datetime(from_date, "12:00:00")
+            for d in to_dates:
+                _validate_meal_datetime(d, meal_time or "12:00:00")
+            day = garmin_client.connectapi(f"/nutrition-service/food/logs/{from_date}")
+            missing = [i for i in log_ids if _find_food_log_entry(day, i) is None]
+            if missing:
+                return json.dumps({"status": "not_found", "from_date": from_date, "missing_log_ids": missing})
+            meal_id = None
+            if meal_time:
+                meal_ids = {_meal_id_for_time(d, meal_time) for d in to_dates}
+                if len(meal_ids) != 1:
+                    return "meal_time falls in different meals on the target days; copy them one day at a time."
+                meal_id = meal_ids.pop()
+            tracker.sending()
+            garmin_client.copy_food_logs(
+                from_date, list(to_dates), list(log_ids),
+                target_meal_id=meal_id, target_meal_time=meal_time,
+            )
+            tracker.committed()
+            return json.dumps({
+                "status": "copied", "from_date": from_date, "to_dates": list(to_dates),
+                "log_ids": list(log_ids), "meal_time": meal_time,
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    # --- Custom meals (several foods logged together) ------------------------
+
+    @app.tool()
+    async def get_custom_meals(query: Optional[str] = None) -> str:
+        """List saved custom meals (groups of foods logged in one go)
+
+        Args:
+            query: Optional part of the meal name to filter by
+        """
+        try:
+            result = garmin_client.get_custom_meals(query=query or None, limit=50)
+            meals = (result or {}).get("customMeals") if isinstance(result, dict) else result
+            if not meals:
+                return "No custom meals found."
+            return json.dumps(result, indent=2)
+        except Exception as e:
+            return f"Error retrieving custom meals: {str(e)}"
+
+    @app.tool()
+    async def create_custom_meal(name: str, foods: list[dict]) -> str:
+        """Save several foods as one custom meal, to log together later
+
+        Each food is {"food_id", "serving_id", "servings", "source"} with the
+        ids from get_custom_foods (source "GARMIN") or search_foods (source
+        "FATSECRET"). Log it with log_custom_meal. Not safe to repeat: every
+        call creates another meal, so check get_custom_meals first.
+
+        Args:
+            name: Meal name, e.g. "Usual breakfast"
+            foods: The foods, e.g. [{"food_id": "abc...", "serving_id": "def...", "servings": 1, "source": "GARMIN"}]
+        """
+        if not name or not name.strip():
+            return "Give the meal a name."
+        if not foods:
+            return "Give at least one food."
+        clean = []
+        for i, f in enumerate(foods, 1):
+            if not isinstance(f, dict) or not f.get("food_id") or not f.get("serving_id"):
+                return f"Food {i} needs food_id and serving_id."
+            servings = f.get("servings", 1)
+            if not isinstance(servings, (int, float)) or isinstance(servings, bool) or servings <= 0:
+                return f"Food {i}: servings must be a number above 0."
+            clean.append({
+                "food_id": str(f["food_id"]),
+                "serving_id": str(f["serving_id"]),
+                "servings": servings,
+                "source": str(f.get("source") or "GARMIN").upper(),
+            })
+        tracker = WriteTracker("create_custom_meal", "Error creating custom meal")
+        try:
+            tracker.sending()
+            result = garmin_client.create_custom_meal(name.strip(), clean)
+            tracker.committed()
+            return json.dumps({"status": "created", "name": name.strip(), "custom_meal": result}, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def log_custom_meal(meal_date: str, meal_time: str, custom_meal_id: str) -> str:
+        """Log every food of a saved custom meal
+
+        The meal of the day is picked from meal_time's window (Snacks if none),
+        as log_custom_food does. Each food becomes its own entry that
+        delete_food_log can remove. Not safe to repeat: every call logs the
+        foods again.
+
+        Args:
+            meal_date: Date in YYYY-MM-DD format
+            meal_time: Time in HH:MM:SS format
+            custom_meal_id: Id from get_custom_meals
+        """
+        tracker = WriteTracker("log_custom_meal", "Error logging custom meal")
+        try:
+            _validate_meal_datetime(meal_date, meal_time)
+            meal_id = _meal_id_for_time(meal_date, meal_time)
+            tracker.sending()
+            result = garmin_client.log_custom_meal(meal_date, meal_id, custom_meal_id, meal_time=meal_time)
+            tracker.committed()
+            return json.dumps({
+                "status": "logged", "meal_date": meal_date, "meal_time": meal_time,
+                "custom_meal_id": custom_meal_id, "response": result,
+            }, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def delete_custom_meal(custom_meal_id: str, confirm: bool = False) -> str:
+        """Delete a saved custom meal (foods already logged from it stay logged)
+
+        The default call previews the meal; call again with confirm=true to
+        delete it.
+
+        Args:
+            custom_meal_id: Id from get_custom_meals
+            confirm: Set true to delete after reviewing the preview
+        """
+        tracker = WriteTracker("delete_custom_meal", "Error deleting custom meal")
+        try:
+            if not confirm:
+                meal = garmin_client.get_custom_meal(custom_meal_id)
+                if not meal:
+                    return json.dumps({"status": "not_found", "custom_meal_id": custom_meal_id})
+                return json.dumps({
+                    "status": "needs_confirmation", "custom_meal_id": custom_meal_id, "custom_meal": meal,
+                    "message": "Review this meal, then call again with confirm=true to delete it.",
+                }, indent=2)
+            tracker.sending()
+            garmin_client.delete_custom_meal(custom_meal_id)
+            tracker.committed()
+            return json.dumps({"status": "deleted", "custom_meal_id": custom_meal_id}, indent=2)
+        except Exception as e:
+            return tracker.error(e)
 
     return app
