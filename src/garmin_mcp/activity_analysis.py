@@ -2214,7 +2214,7 @@ def register_tools(app):
         """
         try:
             data = garmin_client.get_activity_step_details(activity_id)
-            if not data:
+            if not data or (isinstance(data, dict) and data.get("detailsAvailable") is False):
                 return f"No workout step details for activity {activity_id} (it may not have been a structured workout)."
             return json.dumps(data, indent=2)
         except Exception as e:

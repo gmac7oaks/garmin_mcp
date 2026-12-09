@@ -2109,11 +2109,20 @@ def register_tools(app):
             query: Optional part of the meal name to filter by
         """
         try:
-            result = garmin_client.get_custom_meals(query=query or None, limit=50)
-            meals = (result or {}).get("customMeals") if isinstance(result, dict) else result
+            # Garmin answers 400 to a page larger than 20, so page through
+            # 20 at a time as the web app does.
+            meals: list = []
+            while len(meals) < 200:
+                page = garmin_client.get_custom_meals(query=query or "", start=len(meals), limit=20)
+                batch = (page or {}).get("customMeals") if isinstance(page, dict) else page
+                if not batch:
+                    break
+                meals.extend(batch)
+                if not (isinstance(page, dict) and page.get("hasMore")):
+                    break
             if not meals:
                 return "No custom meals found."
-            return json.dumps(result, indent=2)
+            return json.dumps({"customMeals": meals}, indent=2)
         except Exception as e:
             return f"Error retrieving custom meals: {str(e)}"
 
