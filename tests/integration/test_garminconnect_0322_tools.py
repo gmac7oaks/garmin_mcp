@@ -300,7 +300,7 @@ async def test_get_custom_meals_pages_20_at_a_time(nutrition_app, mock_garmin_cl
     mock_garmin_client.get_custom_meals = Mock(side_effect=[first, second])
     data = _json(await nutrition_app.call_tool("get_custom_meals", {}))
     assert len(data["customMeals"]) == 21
-    assert mock_garmin_client.get_custom_meals.call_args_list[1].kwargs == {"query": "", "start": 20, "limit": 20}
+    assert mock_garmin_client.get_custom_meals.call_args_list[1].kwargs == {"query": None, "start": 20, "limit": 20}
 
 
 @pytest.mark.asyncio
