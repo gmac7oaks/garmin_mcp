@@ -1,7 +1,7 @@
 """
 Integration tests for health_wellness module MCP tools
 
-Tests all 22 health and wellness tools using FastMCP integration with mocked Garmin API responses.
+Tests the health and wellness tools using FastMCP integration with mocked Garmin API responses.
 """
 import datetime
 import json
@@ -1688,3 +1688,264 @@ async def test_training_readiness_empty_dictionary_remains_no_data(
     mock_garmin_client.get_training_readiness.return_value = {}
     result = await app_with_health_wellness.call_tool("get_training_readiness", {"date": "2024-01-15"})
     assert result[0][0].text == "No training readiness data found for 2024-01-15"
+
+
+# --- Lifestyle logging writes ----------------------------------------------
+
+LIFESTYLE_BEHAVIORS = [
+    {
+        "behaviourId": 1,
+        "name": "Alcohol",
+        "category": "LIFESTYLE",
+        "measurementType": "QUANTITY",
+        "subTypes": [
+            {"subTypeId": 1, "subTypeName": "BEER"},
+            {"subTypeId": 2, "subTypeName": "WINE"},
+            {"subTypeId": 3, "subTypeName": "SPIRIT"},
+            {"subTypeId": 4, "subTypeName": "OTHER"},
+        ],
+        "tracked": True,
+    },
+    {"behaviourId": 35, "name": "Illness", "category": "LIFE_STATUS",
+     "measurementType": "NONE", "subTypes": None, "tracked": True},
+    {"behaviourId": 43, "name": "Moderate Exercise", "category": "LIFESTYLE",
+     "measurementType": "NONE", "subTypes": None, "tracked": True},
+    {"behaviourId": 46, "name": "Moderate Exercise Before Bed", "category": "SLEEP_RELATED",
+     "measurementType": "NONE", "subTypes": None, "tracked": True, "sleepRelated": True},
+    {"behaviourId": 7, "name": "Late Caffeine", "category": "SLEEP_RELATED",
+     "measurementType": "NONE", "subTypes": None, "tracked": False},
+    {"behaviourId": 90, "name": "Cups of Tea", "category": "CUSTOM",
+     "measurementType": "QUANTITY", "subTypes": None, "tracked": True},
+]
+
+
+def _daily_log(*entries):
+    """A get_lifestyle_logging_data payload: tracked behaviours, some logged."""
+    base = {
+        1: {"behaviourId": 1, "name": "Alcohol", "measurementType": "QUANTITY",
+            "details": [{"subTypeId": 1, "subTypeName": "BEER"},
+                        {"subTypeId": 2, "subTypeName": "WINE"},
+                        {"subTypeId": 3, "subTypeName": "SPIRIT"},
+                        {"subTypeId": 4, "subTypeName": "OTHER"}]},
+        35: {"behaviourId": 35, "name": "Illness", "measurementType": "NONE"},
+        43: {"behaviourId": 43, "name": "Moderate Exercise", "measurementType": "NONE"},
+        46: {"behaviourId": 46, "name": "Moderate Exercise Before Bed", "measurementType": "NONE"},
+        90: {"behaviourId": 90, "name": "Cups of Tea", "measurementType": "QUANTITY"},
+    }
+    for entry in entries:
+        base[entry["behaviourId"]] = {**base[entry["behaviourId"]], **entry}
+    return {"calendarDate": "2026-12-09", "dailyLogsReport": list(base.values())}
+
+
+def _text(result):
+    return result[0][0].text
+
+
+@pytest.fixture
+def lifestyle_client(mock_garmin_client):
+    mock_garmin_client.get_lifestyle_behaviors = Mock(return_value=LIFESTYLE_BEHAVIORS)
+    mock_garmin_client.log_lifestyle_behavior = Mock(return_value=None)
+    mock_garmin_client.clear_lifestyle_behavior_log = Mock(return_value=None)
+    return mock_garmin_client
+
+
+@pytest.mark.asyncio
+async def test_get_lifestyle_behaviors_lists_tracked_first(app_with_health_wellness, lifestyle_client):
+    result = await app_with_health_wellness.call_tool("get_lifestyle_behaviors", {"date": "2026-12-09"})
+    data = json.loads(_text(result))
+    names = [b["name"] for b in data["behaviors"]]
+    assert names[-1] == "Late Caffeine"  # the untracked one sorts last
+    alcohol = next(b for b in data["behaviors"] if b["name"] == "Alcohol")
+    assert alcohol["type"] == "count"
+    assert alcohol["sub_types"] == ["BEER", "WINE", "SPIRIT", "OTHER"]
+    lifestyle_client.get_lifestyle_behaviors.assert_called_once_with("2026-12-09")
+
+
+@pytest.mark.asyncio
+async def test_get_lifestyle_behaviors_exception(app_with_health_wellness, lifestyle_client):
+    lifestyle_client.get_lifestyle_behaviors.side_effect = Exception("API Error")
+    result = await app_with_health_wellness.call_tool("get_lifestyle_behaviors", {"date": "2026-12-09"})
+    assert "Error retrieving lifestyle behaviours" in _text(result)
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_alcohol_by_sub_type_name(app_with_health_wellness, lifestyle_client):
+    before = _daily_log()
+    after = _daily_log({"behaviourId": 1, "logStatus": "YES", "details": [
+        {"subTypeId": 1, "subTypeName": "BEER", "amount": 3},
+        {"subTypeId": 2, "subTypeName": "WINE", "amount": 1},
+    ]})
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[before, after])
+
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior",
+        {"date": "2026-12-09", "behavior": "alcohol", "sub_type_amounts": {"beers": 3, "Wine": 1}},
+    )
+    data = json.loads(_text(result))
+
+    lifestyle_client.log_lifestyle_behavior.assert_called_once_with(
+        1, "2026-12-09", logged=True, amount=None, sub_type_amounts={1: 3, 2: 1}
+    )
+    assert data["status"] == "logged"
+    assert data["behavior"] == "Alcohol"
+    assert data["logged"]["amounts"] == [
+        {"amount": 3, "sub_type": "BEER"}, {"amount": 1, "sub_type": "WINE"}
+    ]
+    assert data["previous"] is None
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_yes_no_and_previous_entry(app_with_health_wellness, lifestyle_client):
+    before = _daily_log({"behaviourId": 35, "logStatus": "YES"})
+    after = _daily_log({"behaviourId": 35, "logStatus": "NO"})
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[before, after])
+
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "2026-12-09", "behavior": "Illness", "logged": False}
+    )
+    data = json.loads(_text(result))
+
+    lifestyle_client.log_lifestyle_behavior.assert_called_once_with(
+        35, "2026-12-09", logged=False, amount=None, sub_type_amounts=None
+    )
+    assert data["status"] == "logged"
+    assert data["logged"] == {"log_status": "NO"}
+    assert data["previous"] == {"log_status": "YES"}
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_plain_count(app_with_health_wellness, lifestyle_client):
+    after = _daily_log({"behaviourId": 90, "logStatus": "YES", "details": [{"amount": 4}]})
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[_daily_log(), after])
+
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "2026-12-09", "behavior": "90", "amount": 4}
+    )
+    data = json.loads(_text(result))
+    lifestyle_client.log_lifestyle_behavior.assert_called_once_with(
+        90, "2026-12-09", logged=True, amount=4, sub_type_amounts=None
+    )
+    assert data["status"] == "logged"
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_not_verified_when_read_back_differs(app_with_health_wellness, lifestyle_client):
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[_daily_log(), _daily_log()])
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "2026-12-09", "behavior": "Moderate Exercise"}
+    )
+    data = json.loads(_text(result))
+    assert data["status"] == "not_verified"
+    assert "warning" in data
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "args, message",
+    [
+        ({"behavior": "Alcohol", "amount": 2}, "pass sub_type_amounts"),
+        ({"behavior": "Alcohol"}, "needs sub_type_amounts"),
+        ({"behavior": "Alcohol", "sub_type_amounts": {"cider": 2}}, "isn't a type of Alcohol"),
+        ({"behavior": "Alcohol", "sub_type_amounts": {"beer": 30}}, "from 1 to 25"),
+        ({"behavior": "Illness", "amount": 1}, "yes/no behaviour"),
+        ({"behavior": "Cups of Tea"}, "pass amount"),
+        ({"behavior": "Late Caffeine"}, "isn't tracked"),
+        ({"behavior": "Exercise"}, "matches several behaviours"),
+        ({"behavior": "Sauna"}, "No lifestyle behaviour called"),
+        ({"behavior": "Alcohol", "logged": False, "sub_type_amounts": {"beer": 1}}, "logged=True"),
+    ],
+)
+async def test_log_lifestyle_refuses_bad_input_without_sending(
+    app_with_health_wellness, lifestyle_client, args, message
+):
+    lifestyle_client.get_lifestyle_logging_data = Mock(return_value=_daily_log())
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "2026-12-09", **args}
+    )
+    assert message in _text(result)
+    lifestyle_client.log_lifestyle_behavior.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_partial_name_match(app_with_health_wellness, lifestyle_client):
+    """'moderate exercise' is an exact match even though a longer name contains it."""
+    after = _daily_log({"behaviourId": 43, "logStatus": "YES"})
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[_daily_log(), after])
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "2026-12-09", "behavior": "moderate exercise"}
+    )
+    assert json.loads(_text(result))["behavior_id"] == 43
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_falls_back_to_daily_log(app_with_health_wellness, lifestyle_client):
+    lifestyle_client.get_lifestyle_behaviors.side_effect = Exception("not available")
+    after = _daily_log({"behaviourId": 1, "logStatus": "YES", "details": [
+        {"subTypeId": 3, "subTypeName": "SPIRIT", "amount": 2}]})
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[_daily_log(), after])
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior",
+        {"date": "2026-12-09", "behavior": "Alcohol", "sub_type_amounts": {"spirit": 2}},
+    )
+    assert json.loads(_text(result))["status"] == "logged"
+    lifestyle_client.log_lifestyle_behavior.assert_called_once_with(
+        1, "2026-12-09", logged=True, amount=None, sub_type_amounts={3: 2}
+    )
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_exception(app_with_health_wellness, lifestyle_client):
+    lifestyle_client.get_lifestyle_logging_data = Mock(return_value=_daily_log())
+    lifestyle_client.log_lifestyle_behavior.side_effect = GarminConnectConnectionError("API Error")
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "2026-12-09", "behavior": "Illness"}
+    )
+    data = json.loads(_text(result))
+    assert data["status"] == "error"
+    assert data["tool"] == "log_lifestyle_behavior"
+
+
+@pytest.mark.asyncio
+async def test_log_lifestyle_invalid_date(app_with_health_wellness, lifestyle_client):
+    result = await app_with_health_wellness.call_tool(
+        "log_lifestyle_behavior", {"date": "9 Dec", "behavior": "Illness"}
+    )
+    assert "Invalid date" in _text(result)
+    lifestyle_client.log_lifestyle_behavior.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_clear_lifestyle_behavior_log(app_with_health_wellness, lifestyle_client):
+    before = _daily_log({"behaviourId": 1, "logStatus": "YES", "details": [
+        {"subTypeId": 1, "subTypeName": "BEER", "amount": 2}]})
+    lifestyle_client.get_lifestyle_logging_data = Mock(side_effect=[before, _daily_log()])
+    result = await app_with_health_wellness.call_tool(
+        "clear_lifestyle_behavior_log", {"date": "2026-12-09", "behavior": "alcohol"}
+    )
+    data = json.loads(_text(result))
+    lifestyle_client.clear_lifestyle_behavior_log.assert_called_once_with(1, "2026-12-09")
+    assert data["status"] == "cleared"
+    assert data["previous"] == {"log_status": "YES", "amounts": [{"amount": 2, "sub_type": "BEER"}]}
+
+
+@pytest.mark.asyncio
+async def test_clear_lifestyle_nothing_to_clear(app_with_health_wellness, lifestyle_client):
+    lifestyle_client.get_lifestyle_logging_data = Mock(return_value=_daily_log())
+    result = await app_with_health_wellness.call_tool(
+        "clear_lifestyle_behavior_log", {"date": "2026-12-09", "behavior": "Illness"}
+    )
+    assert json.loads(_text(result))["status"] == "nothing_to_clear"
+    lifestyle_client.clear_lifestyle_behavior_log.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_clear_lifestyle_exception(app_with_health_wellness, lifestyle_client):
+    before = _daily_log({"behaviourId": 35, "logStatus": "YES"})
+    lifestyle_client.get_lifestyle_logging_data = Mock(return_value=before)
+    lifestyle_client.clear_lifestyle_behavior_log.side_effect = GarminConnectConnectionError("API Error")
+    result = await app_with_health_wellness.call_tool(
+        "clear_lifestyle_behavior_log", {"date": "2026-12-09", "behavior": "Illness"}
+    )
+    data = json.loads(_text(result))
+    assert data["status"] == "error"
+    assert data["tool"] == "clear_lifestyle_behavior_log"

@@ -5,14 +5,127 @@ import json
 import datetime
 from typing import Any, Dict, List, Optional, Union
 
+from garmin_mcp.write_errors import WriteTracker
+
 # The garmin_client will be set by the main file
 garmin_client = None
+
+# Garmin rejects lifestyle logging amounts outside this range with HTTP 400.
+LIFESTYLE_AMOUNT_MIN = 1
+LIFESTYLE_AMOUNT_MAX = 25
 
 
 def configure(client):
     """Configure the module with the Garmin client instance"""
     global garmin_client
     garmin_client = client
+
+
+def _lifestyle_key(value: Any) -> str:
+    """Normalise a behaviour or sub-type name for matching ("Late_Meal" == "late meal")."""
+    return " ".join(str(value).replace("_", " ").replace("-", " ").split()).casefold()
+
+
+def _lifestyle_sub_types(behavior: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Return a behaviour's sub-types as [{"id", "name"}].
+
+    get_lifestyle_behaviors lists them under ``subTypes``; the daily log lists
+    them under ``details`` as ``{"subTypeId", "subTypeName"}``.
+    """
+    raw = behavior.get("subTypes") or behavior.get("details") or []
+    out = []
+    if not isinstance(raw, list):
+        return out
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        sub_id = item.get("subTypeId", item.get("id"))
+        if sub_id is None:
+            continue
+        try:
+            sub_id = int(sub_id)
+        except (TypeError, ValueError):
+            continue
+        name = item.get("subTypeName", item.get("name")) or ""
+        if not any(s["id"] == sub_id for s in out):
+            out.append({"id": sub_id, "name": name})
+    return out
+
+
+def _lifestyle_daily_entries(daily: Any) -> List[Dict[str, Any]]:
+    """Return the dailyLogsReport entries of a get_lifestyle_logging_data payload."""
+    if not isinstance(daily, dict):
+        return []
+    entries = daily.get("dailyLogsReport") or []
+    return [e for e in entries if isinstance(e, dict)]
+
+
+def _lifestyle_behaviors_for(date: str) -> List[Dict[str, Any]]:
+    """Every behaviour Garmin knows for ``date``, with sub-types and tracked flag.
+
+    Falls back to the daily log's entries (tracked behaviours only) if the
+    behaviours list is unavailable.
+    """
+    behaviors = garmin_client.get_lifestyle_behaviors(date)
+    if isinstance(behaviors, dict):
+        behaviors = behaviors.get("behaviours") or behaviors.get("behaviors") or []
+    return [b for b in (behaviors or []) if isinstance(b, dict) and b.get("behaviourId") is not None]
+
+
+def _match_lifestyle_behavior(behaviors: List[Dict[str, Any]], behavior: Union[str, int]):
+    """Find a behaviour by id or name. Returns (behaviour, error message)."""
+    text = str(behavior).strip()
+    if text.isdigit():
+        for b in behaviors:
+            if str(b.get("behaviourId")) == text:
+                return b, None
+        return None, f"No lifestyle behaviour with id {text}."
+    wanted = _lifestyle_key(text)
+    exact = [b for b in behaviors if _lifestyle_key(b.get("name", "")) == wanted]
+    if len(exact) == 1:
+        return exact[0], None
+    partial = exact or [b for b in behaviors if wanted and wanted in _lifestyle_key(b.get("name", ""))]
+    if len(partial) == 1:
+        return partial[0], None
+    names = sorted({str(b.get("name")) for b in (partial or behaviors)})
+    if partial:
+        return None, f"'{text}' matches several behaviours: {', '.join(names)}. Use the exact name or its id."
+    return None, f"No lifestyle behaviour called '{text}'. Known behaviours: {', '.join(names)}."
+
+
+def _match_lifestyle_sub_type(sub_types: List[Dict[str, Any]], key: Union[str, int]):
+    """Find a sub-type (e.g. BEER) by id or name; a trailing plural "s" is allowed."""
+    text = str(key).strip()
+    if text.isdigit():
+        for s in sub_types:
+            if s["id"] == int(text):
+                return s
+        return None
+    wanted = _lifestyle_key(text)
+    for candidate in (wanted, wanted[:-1] if wanted.endswith("s") else None):
+        if not candidate:
+            continue
+        for s in sub_types:
+            if _lifestyle_key(s["name"]) == candidate:
+                return s
+    return None
+
+
+def _lifestyle_entry_summary(entry: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """The logged state of one daily-log entry: logStatus plus any amounts."""
+    if not entry or not entry.get("logStatus"):
+        return None
+    summary: Dict[str, Any] = {"log_status": entry.get("logStatus")}
+    amounts = []
+    for d in entry.get("details") or []:
+        if isinstance(d, dict) and d.get("amount") is not None:
+            item = {"amount": d.get("amount")}
+            if d.get("subTypeName"):
+                item["sub_type"] = d.get("subTypeName")
+            amounts.append(item)
+    if amounts:
+        summary["amounts"] = amounts
+    return summary
 
 
 def _as_snapshot_list(payload: Any) -> List[Dict[str, Any]]:
@@ -1532,6 +1645,270 @@ def register_tools(app):
             return json.dumps(data, indent=2)
         except Exception as e:
             return f"Error retrieving lifestyle logging data: {str(e)}"
+
+    @app.tool()
+    async def get_lifestyle_behaviors(date: str) -> str:
+        """List every lifestyle logging behaviour, tracked or not
+
+        Use this to find a behaviour's exact name, whether it is a yes/no or a
+        count, its sub-types (Alcohol: BEER, WINE, SPIRIT, OTHER) and whether
+        it is tracked on the date. Only tracked behaviours can be logged and
+        appear in get_lifestyle_logging_data; tracking is chosen in the Garmin
+        Connect app (Health Stats > Lifestyle Logging).
+
+        Args:
+            date: Date in YYYY-MM-DD format
+        """
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        try:
+            behaviors = _lifestyle_behaviors_for(date)
+            if not behaviors:
+                return f"No lifestyle behaviours found for {date}"
+            out = []
+            for b in behaviors:
+                item = {
+                    "id": b.get("behaviourId"),
+                    "name": b.get("name"),
+                    "category": b.get("category"),
+                    "type": "count" if b.get("measurementType") == "QUANTITY" else "yes/no",
+                    "tracked": b.get("tracked"),
+                }
+                sub_types = _lifestyle_sub_types(b)
+                if sub_types:
+                    item["sub_types"] = [s["name"] or s["id"] for s in sub_types]
+                if b.get("sleepRelated"):
+                    item["sleep_related"] = True
+                out.append(item)
+            out.sort(key=lambda i: (not i.get("tracked"), str(i.get("name"))))
+            return json.dumps({"date": date, "behaviors": out}, indent=2)
+        except Exception as e:
+            return f"Error retrieving lifestyle behaviours: {str(e)}"
+
+    @app.tool()
+    async def log_lifestyle_behavior(
+        date: str,
+        behavior: str,
+        logged: bool = True,
+        amount: Optional[int] = None,
+        sub_type_amounts: Optional[Dict[str, int]] = None,
+    ) -> str:
+        """Log a lifestyle logging behaviour for a day (e.g. alcohol, illness, exercise)
+
+        Sets the day's entry for one behaviour, replacing whatever was logged
+        for it that day, then reads the daily log back to confirm. Safe to
+        repeat with the same arguments.
+
+        - Yes/no behaviours (Illness, Moderate Exercise, ...): logged=True for
+          yes, logged=False for no. Don't pass amounts.
+        - Count behaviours without sub-types: logged=True with amount.
+        - Count behaviours with sub-types (Alcohol): logged=True with
+          sub_type_amounts, e.g. {"beer": 3, "wine": 1}. Give every drink for
+          the day, because the entry is replaced, not added to. For none at
+          all, use logged=False.
+
+        Amounts are whole numbers from 1 to 25. Only behaviours tracked on the
+        date can be logged (see get_lifestyle_behaviors). The previous entry is
+        returned so it can be put back if needed.
+
+        Args:
+            date: Date in YYYY-MM-DD format (the day the behaviour happened)
+            behavior: Behaviour name as Garmin shows it (case-insensitive,
+                e.g. "Alcohol", "moderate exercise") or its numeric id
+            logged: True for yes / did it, False for no / didn't
+            amount: Count for a count behaviour without sub-types
+            sub_type_amounts: Count per sub-type name or id, e.g. {"beer": 2}
+        """
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        if amount is not None and sub_type_amounts:
+            return "Pass amount or sub_type_amounts, not both."
+        if not logged and (amount is not None or sub_type_amounts):
+            return "Amounts can only be logged with logged=True; use logged=False on its own for 'none'."
+
+        tracker = WriteTracker("log_lifestyle_behavior", "Error logging lifestyle behaviour")
+        try:
+            try:
+                behaviors = _lifestyle_behaviors_for(date)
+            except Exception:
+                # The daily log below still lists every tracked behaviour.
+                behaviors = []
+            daily_before = garmin_client.get_lifestyle_logging_data(date)
+            entries_before = _lifestyle_daily_entries(daily_before)
+            if not behaviors:
+                behaviors = entries_before
+            match, error = _match_lifestyle_behavior(behaviors, behavior)
+            if error:
+                return error
+            behavior_id = int(match["behaviourId"])
+            name = match.get("name") or str(behavior_id)
+            entry_before = next(
+                (e for e in entries_before if str(e.get("behaviourId")) == str(behavior_id)), None
+            )
+
+            tracked = match.get("tracked")
+            if tracked is False or (tracked is None and entry_before is None):
+                return (
+                    f"'{name}' isn't tracked on {date}, so Garmin wouldn't show the entry. "
+                    "Turn it on in the Garmin Connect app (Health Stats > Lifestyle Logging) first."
+                )
+
+            is_count = match.get("measurementType") == "QUANTITY"
+            sub_types = _lifestyle_sub_types(match) or (
+                _lifestyle_sub_types(entry_before) if entry_before else []
+            )
+
+            send_amount = None
+            send_sub_amounts = None
+            if not is_count and (amount is not None or sub_type_amounts):
+                return f"'{name}' is a yes/no behaviour: use logged=True or False without an amount."
+            if is_count and logged:
+                if sub_types:
+                    if amount is not None:
+                        names = ", ".join(s["name"] or str(s["id"]) for s in sub_types)
+                        return f"'{name}' is counted per type ({names}): pass sub_type_amounts, e.g. {{\"{(sub_types[0]['name'] or sub_types[0]['id'])}\": {amount}}}."
+                    if not sub_type_amounts:
+                        names = ", ".join(s["name"] or str(s["id"]) for s in sub_types)
+                        return f"'{name}' needs sub_type_amounts ({names}), or logged=False for none."
+                    send_sub_amounts = {}
+                    for key, value in sub_type_amounts.items():
+                        sub = _match_lifestyle_sub_type(sub_types, key)
+                        if sub is None:
+                            names = ", ".join(s["name"] or str(s["id"]) for s in sub_types)
+                            return f"'{key}' isn't a type of {name}. Use one of: {names}."
+                        if sub["id"] in send_sub_amounts:
+                            return f"{sub['name'] or sub['id']} is given more than once."
+                        send_sub_amounts[sub["id"]] = value
+                else:
+                    if sub_type_amounts:
+                        return f"'{name}' has no sub-types: pass amount instead."
+                    if amount is None:
+                        return f"'{name}' is a count: pass amount (1-{LIFESTYLE_AMOUNT_MAX}), or logged=False for none."
+                    send_amount = amount
+            for value in ([send_amount] if send_amount is not None else []) + list((send_sub_amounts or {}).values()):
+                if isinstance(value, bool) or not isinstance(value, int) or not LIFESTYLE_AMOUNT_MIN <= value <= LIFESTYLE_AMOUNT_MAX:
+                    return f"Amounts must be whole numbers from {LIFESTYLE_AMOUNT_MIN} to {LIFESTYLE_AMOUNT_MAX}, got {value!r}."
+
+            tracker.sending()
+            garmin_client.log_lifestyle_behavior(
+                behavior_id,
+                date,
+                logged=logged,
+                amount=send_amount,
+                sub_type_amounts=send_sub_amounts,
+            )
+            tracker.committed()
+
+            try:
+                entries_after = _lifestyle_daily_entries(garmin_client.get_lifestyle_logging_data(date))
+            except Exception:
+                entries_after = None
+            entry_after = next(
+                (e for e in (entries_after or []) if str(e.get("behaviourId")) == str(behavior_id)), None
+            )
+            expected_status = "YES" if logged else "NO"
+            verified = bool(entry_after) and entry_after.get("logStatus") == expected_status
+            if verified and send_amount is not None:
+                verified = any(
+                    isinstance(d, dict) and d.get("amount") == send_amount
+                    for d in entry_after.get("details") or []
+                )
+            if verified and send_sub_amounts:
+                stored = {
+                    int(d["subTypeId"]): d.get("amount")
+                    for d in entry_after.get("details") or []
+                    if isinstance(d, dict) and d.get("subTypeId") is not None and d.get("amount") is not None
+                }
+                verified = all(stored.get(k) == v for k, v in send_sub_amounts.items())
+
+            out = {
+                "status": "logged" if verified else "not_verified",
+                "date": date,
+                "behavior": name,
+                "behavior_id": behavior_id,
+                "logged": _lifestyle_entry_summary(entry_after) if entry_after else None,
+                "previous": _lifestyle_entry_summary(entry_before),
+            }
+            if not verified:
+                out["warning"] = (
+                    "Garmin accepted the request, but the daily log read back doesn't show the "
+                    "entry as requested. Check get_lifestyle_logging_data before logging again."
+                )
+            return json.dumps(out, indent=2)
+        except Exception as e:
+            return tracker.error(e)
+
+    @app.tool()
+    async def clear_lifestyle_behavior_log(date: str, behavior: str) -> str:
+        """Remove a day's lifestyle logging entry for one behaviour
+
+        Leaves the behaviour un-logged for that day (neither yes nor no), then
+        reads the daily log back to confirm. The removed entry is returned so
+        it can be logged again with log_lifestyle_behavior if needed.
+
+        Args:
+            date: Date in YYYY-MM-DD format
+            behavior: Behaviour name as Garmin shows it (case-insensitive) or its numeric id
+        """
+        try:
+            datetime.date.fromisoformat(date)
+        except ValueError:
+            return f"Invalid date {date!r} - use YYYY-MM-DD."
+        tracker = WriteTracker("clear_lifestyle_behavior_log", "Error clearing lifestyle behaviour log")
+        try:
+            entries_before = _lifestyle_daily_entries(garmin_client.get_lifestyle_logging_data(date))
+            candidates = entries_before
+            match, error = _match_lifestyle_behavior(candidates, behavior)
+            if error:
+                try:
+                    match, error = _match_lifestyle_behavior(_lifestyle_behaviors_for(date), behavior)
+                except Exception:
+                    pass
+            if error:
+                return error
+            behavior_id = int(match["behaviourId"])
+            name = match.get("name") or str(behavior_id)
+            entry_before = next(
+                (e for e in entries_before if str(e.get("behaviourId")) == str(behavior_id)), None
+            )
+            previous = _lifestyle_entry_summary(entry_before)
+            if previous is None:
+                return json.dumps(
+                    {"status": "nothing_to_clear", "date": date, "behavior": name, "behavior_id": behavior_id},
+                    indent=2,
+                )
+
+            tracker.sending()
+            garmin_client.clear_lifestyle_behavior_log(behavior_id, date)
+            tracker.committed()
+
+            try:
+                entries_after = _lifestyle_daily_entries(garmin_client.get_lifestyle_logging_data(date))
+                entry_after = next(
+                    (e for e in entries_after if str(e.get("behaviourId")) == str(behavior_id)), None
+                )
+                verified = _lifestyle_entry_summary(entry_after) is None
+            except Exception:
+                verified = False
+            out = {
+                "status": "cleared" if verified else "not_verified",
+                "date": date,
+                "behavior": name,
+                "behavior_id": behavior_id,
+                "previous": previous,
+            }
+            if not verified:
+                out["warning"] = (
+                    "Garmin accepted the request, but the daily log read back still shows an entry "
+                    "(or couldn't be read). Check get_lifestyle_logging_data."
+                )
+            return json.dumps(out, indent=2)
+        except Exception as e:
+            return tracker.error(e)
 
     @app.tool()
     async def get_weekly_steps(end_date: str, weeks: int = 4) -> str:

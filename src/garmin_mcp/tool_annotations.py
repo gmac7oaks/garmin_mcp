@@ -51,6 +51,7 @@ ADDITIVE_TOOLS = frozenset(
 # they are deliberately not marked read-only either.
 DESTRUCTIVE_TOOLS = frozenset(
     {
+        "clear_lifestyle_behavior_log",
         "delete_activity",
         "delete_calendar_event",
         "delete_calendar_note",
@@ -64,6 +65,7 @@ DESTRUCTIVE_TOOLS = frozenset(
         "download_activity_file",
         "download_course_gpx",
         "download_workout",
+        "log_lifestyle_behavior",
         "move_calendar_item",
         "remove_gear_from_activity",
         "reschedule_workout",
@@ -91,7 +93,13 @@ DESTRUCTIVE_TOOLS = frozenset(
 # arguments. Batch scheduling can also upload an inline workout, so it is
 # intentionally excluded even though its existing-workout path is guarded.
 IDEMPOTENT_TOOLS = frozenset(
-    {"reschedule_workout", "schedule_week", "schedule_workout"}
+    {
+        "clear_lifestyle_behavior_log",
+        "log_lifestyle_behavior",
+        "reschedule_workout",
+        "schedule_week",
+        "schedule_workout",
+    }
 )
 
 
@@ -174,6 +182,7 @@ READ_ONLY_TOOLS = frozenset(
         "get_hydration_data",
         "get_inprogress_virtual_challenges",
         "get_lactate_threshold",
+        "get_lifestyle_behaviors",
         "get_lifestyle_logging_data",
         "get_lifetime_totals",
         "get_menstrual_calendar_data",
