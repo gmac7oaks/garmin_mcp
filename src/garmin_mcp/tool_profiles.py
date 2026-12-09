@@ -1,6 +1,6 @@
 """Built-in tool profiles for GARMIN_TOOL_PROFILE.
 
-The server registers 192 tools. A profile narrows that to one area so an LLM
+The server registers 195 tools. A profile narrows that to one area so an LLM
 client carries less context, without the user having to list tool names in
 GARMIN_ENABLED_TOOLS. Each profile is a set of registered tool names; a unit
 test checks every name here against the tools the modules actually register,
@@ -42,6 +42,7 @@ MINIMAL_TOOLS = CORE_TOOLS | frozenset(
 HEALTH_TOOLS = CORE_TOOLS | frozenset(
     {
         # health_wellness
+        "clear_lifestyle_behavior_log",
         "get_all_day_events",
         "get_all_day_stress",
         "get_blood_pressure",
@@ -54,6 +55,7 @@ HEALTH_TOOLS = CORE_TOOLS | frozenset(
         "get_heart_rates",
         "get_heart_rates_summary",
         "get_hydration_data",
+        "get_lifestyle_behaviors",
         "get_lifestyle_logging_data",
         "get_morning_training_readiness",
         "get_recovery_time_remaining",
@@ -75,6 +77,7 @@ HEALTH_TOOLS = CORE_TOOLS | frozenset(
         "get_weekly_intensity_minutes",
         "get_weekly_steps",
         "get_weekly_stress",
+        "log_lifestyle_behavior",
         # weight_management
         "add_weigh_in",
         "add_weigh_in_with_timestamps",
